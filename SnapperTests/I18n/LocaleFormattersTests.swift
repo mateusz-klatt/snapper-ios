@@ -76,6 +76,21 @@ final class LocaleFormattersTests: XCTestCase {
         )
     }
 
+    func testTimestampUsesLocaleAndTimeZoneForDateAndTime() throws {
+        let timestamp = Date(timeIntervalSince1970: 1_700_000_000)
+        let timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 7_200))
+        let formatter = LocaleFormatters.timestamp(for: .pl, timeZone: timeZone)
+        let formatted = formatter.string(from: timestamp)
+
+        XCTAssertEqual(formatter.locale, AppLocale.pl.westernDigitsLocale)
+        XCTAssertEqual(formatter.timeZone, timeZone)
+        XCTAssertEqual(formatter.dateStyle, .medium)
+        XCTAssertEqual(formatter.timeStyle, .medium)
+        XCTAssertTrue(formatted.contains("2023"))
+        XCTAssertTrue(formatted.contains("00:13:20"))
+        XCTAssertEqual(formatter.date(from: formatted), timestamp)
+    }
+
     /// Phase D ergonomic helper — verifies the wrapper routes
     /// ``Double`` through ``LocaleFormatters.decimal`` and produces
     /// locale-aware separators for both EN and PL.

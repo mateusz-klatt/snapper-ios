@@ -1,8 +1,12 @@
+import SwiftUI
+import UIKit
 import XCTest
 @testable import Snapper
 
 @MainActor
 final class PositionsViewTests: XCTestCase {
+    private var window: UIWindow?
+    private var defaultsSuite: (name: String, defaults: UserDefaults)?
 
     private static let baseTimestamp = Date(timeIntervalSince1970: 1_700_000_000)
 
@@ -18,13 +22,29 @@ final class PositionsViewTests: XCTestCase {
         timestampString: "2023-11-14T22:13:20.000Z"
     )
 
+    override func tearDown() async throws {
+        window?.isHidden = true
+        window?.rootViewController = nil
+        window?.windowScene = nil
+        window = nil
+        if let defaultsSuite {
+            defaultsSuite.defaults.removePersistentDomain(forName: defaultsSuite.name)
+        }
+        defaultsSuite = nil
+        try await super.tearDown()
+    }
+
     private func makePosition(
         publicId: String,
         walletPublicId: String?,
         instrumentPublicId: String? = "inst-1",
         quantity: Double = 1.0,
         positionCyclePublicId: String? = nil,
-        averagePrice: Double? = 50000.0
+        averagePrice: Double? = 50000.0,
+        unrealizedPnl: Double? = 0,
+        markPrice: Double? = nil,
+        markStale: Bool? = nil,
+        priceDecimals: Int? = nil
     ) -> PositionSnapshot {
         return PositionData(
             type: "position",
@@ -39,19 +59,233 @@ final class PositionsViewTests: XCTestCase {
             mode: nil,
             quantity: quantity,
             averagePrice: averagePrice,
-            unrealizedPnl: 0.0,
+            unrealizedPnl: unrealizedPnl,
             realizedPnl: 0.0,
-            markPrice: nil,
+            markPrice: markPrice,
             markedAt: nil,
             markAsOf: nil,
-            markStale: nil,
+            markStale: markStale,
             sourceVenueEventId: nil,
             positionCyclePublicId: positionCyclePublicId,
             walletPublicId: walletPublicId,
             isDust: nil,
             quantityDecimals: nil,
-            priceDecimals: nil
+            priceDecimals: priceDecimals
         )
+    }
+
+    func testStaleMarkWithoutPriceUsesPlaceholder() {
+        let position = makePosition(publicId: "missing-price", walletPublicId: "wallet-a", markStale: true)
+
+        XCTAssertEqual(StalePositionMark.priceLabel(for: position, locale: .us), "—")
+    }
+
+    func testStaleMarkUsesInstrumentPrecisionWhenProvided() {
+        let padded = makePosition(publicId: "padded", walletPublicId: "wallet-a", markPrice: 12.5, priceDecimals: 4)
+        let rounded = makePosition(publicId: "rounded", walletPublicId: "wallet-a", markPrice: 12.567, priceDecimals: 0)
+
+        XCTAssertEqual(StalePositionMark.priceLabel(for: padded, locale: .pl), "12,5000")
+        XCTAssertEqual(StalePositionMark.priceLabel(for: rounded, locale: .us), "13")
+    }
+
+    func testStaleMarkFallsBackToTwoThroughEightFractionDigits() {
+        let padded = makePosition(publicId: "padded", walletPublicId: "wallet-a", markPrice: 12)
+        let rounded = makePosition(publicId: "rounded", walletPublicId: "wallet-a", markPrice: 12.123456789)
+
+        XCTAssertEqual(StalePositionMark.priceLabel(for: padded, locale: .us), "12.00")
+        XCTAssertEqual(StalePositionMark.priceLabel(for: rounded, locale: .us), "12.12345679")
+    }
+
+    func testFreshPositionWithoutUnrealizedPnLUsesSecondaryColor() throws {
+        let appState = try makeAppState(api: MockAPIClient())
+        let position = makePosition(publicId: "missing-pnl", walletPublicId: "wallet-a", unrealizedPnl: nil, markStale: false)
+
+        XCTAssertEqual(PositionCard.unrealizedPnlColor(for: position, appState: appState), .secondary)
+    }
+
+    func testHomeShowsStaleMarkForStalePositionsOnly() async throws {
+        let api = MockAPIClient()
+        let stale = (1...12).map {
+            makePosition(publicId: "stale-\($0)", walletPublicId: "wallet-a", markPrice: 12.5, markStale: true)
+        }
+        let fresh = (1...12).map {
+            makePosition(publicId: "fresh-\($0)", walletPublicId: "wallet-b", markPrice: 12.5, markStale: false)
+        }
+        api.fetchPositionsHandler = { stale + fresh }
+        api.fetchOrdersHandler = { [] }
+        api.fetchWalletsHandler = { [] }
+        let appState = try makeAppState(api: api)
+        appState.selectedWalletPublicId = "wallet-a"
+        let root = try host(HomeView(), appState: appState)
+        let scroll = try await waitFor("Home scroll view") {
+            self.views(of: UIScrollView.self, in: root).first { $0.contentSize.height > $0.bounds.height }
+        }
+        let staleHeight = scroll.contentSize.height
+        appState.selectedWalletPublicId = "wallet-b"
+        let freshHeight = try await waitForHeight(of: scroll, where: { $0 < staleHeight })
+        appState.selectedWalletPublicId = "wallet-a"
+        _ = try await waitForHeight(of: scroll, where: { $0 > freshHeight })
+    }
+
+    func testReducePositionShowsItsStaleMark() async throws {
+        let position = makePosition(publicId: "stale", walletPublicId: "wallet-a", markPrice: 12.5, markStale: true)
+        let root = try host(ReducePositionView(position: position) { _ in false }, appState: makeAppState(api: MockAPIClient()))
+
+        let form = try await waitFor("reduce form") {
+            self.views(of: UICollectionView.self, in: root).first { $0.numberOfSections == 2 }
+        }
+        XCTAssertEqual(form.numberOfItems(inSection: 0), 3)
+    }
+
+    func testPositionsTimelineShowsSelectedWalletStaleMarksAndRefreshesThem() async throws {
+        let api = MockAPIClient()
+        func candidate(markStale: Bool) -> PositionSnapshot {
+            makePosition(publicId: "candidate", walletPublicId: "wallet-a", markPrice: 12.5, markStale: markStale)
+        }
+        let staleCandidate = candidate(markStale: true)
+        let fresh = makePosition(publicId: "fresh", walletPublicId: "wallet-a", markPrice: 19.5, markStale: false)
+        let otherWallet = makePosition(publicId: "other-wallet", walletPublicId: "wallet-b", markPrice: 25.5, markStale: true)
+        let initialPositions = [staleCandidate, fresh, otherWallet]
+        let refreshedPositions = [candidate(markStale: false), fresh, otherWallet]
+        api.fetchPositionsHandler = { initialPositions }
+        api.fetchWalletsHandler = { [] }
+        let appState = try makeAppState(api: api)
+        appState.selectedWalletPublicId = "wallet-a"
+
+        let viewModel = PositionsViewModel(api: api, appState: appState)
+        viewModel.positions = initialPositions
+        XCTAssertEqual(viewModel.stalePositionsForSelectedWallet.map(\.publicId), [staleCandidate.publicId])
+        viewModel.positions = refreshedPositions
+        XCTAssertTrue(viewModel.stalePositionsForSelectedWallet.isEmpty)
+
+        let root = try host(PositionsView(), appState: appState)
+        _ = try await waitFor("both selected-wallet positions") {
+            self.views(of: UICollectionView.self, in: root).first {
+                $0.numberOfSections > 0 && $0.numberOfItems(inSection: 0) == 2
+            }
+        }
+
+        let picker = try await waitFor("positions picker") {
+            self.views(of: UISegmentedControl.self, in: root).first {
+                $0.allControlEvents.contains(.valueChanged)
+            }
+        }
+        picker.selectedSegmentIndex = 1
+        picker.sendActions(for: .valueChanged)
+
+        let scroll = try await waitFor("timeline scroll view") {
+            self.views(of: UIScrollView.self, in: root).first { !($0 is UICollectionView) && $0.contentSize.height > 0 }
+        }
+        let staleHeight = scroll.contentSize.height
+        let card = UIHostingController(rootView: PositionCard(position: staleCandidate).environment(appState))
+        let cardHeight = card.sizeThatFits(in: scroll.bounds.size).height
+        XCTAssertGreaterThan(cardHeight, 0)
+
+        let timelineReloaded = expectation(description: "Timeline reloads its wallet data")
+        let positionsReloaded = expectation(description: "Positions refresh follows timeline refresh")
+        api.fetchWalletsHandler = {
+            timelineReloaded.fulfill()
+            return []
+        }
+        api.fetchPositionsHandler = {
+            positionsReloaded.fulfill()
+            return refreshedPositions
+        }
+        let refresh = try XCTUnwrap(scroll.refreshControl)
+        refresh.sendActions(for: .valueChanged)
+        await fulfillment(of: [timelineReloaded, positionsReloaded], timeout: 3, enforceOrder: true)
+        _ = try await waitFor("the stale section to disappear, removing more height than one card") {
+            let height = scroll.contentSize.height
+            return staleHeight - height > cardHeight ? height : nil
+        }
+    }
+
+    private func makeAppState(api: MockAPIClient) throws -> AppState {
+        let suite = "PositionsViewTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaultsSuite = (suite, defaults)
+        let appState = AppState(userDefaults: defaults, apiClientProvider: { api })
+        appState.locale = .us
+        return appState
+    }
+
+    private func host<Content: View>(_ content: Content, appState: AppState) throws -> UIView {
+        let auth = AuthService(session: .shared)
+        let webSocket = WebSocketManager(
+            authService: auth,
+            taskFactory: FakeWebSocketTaskFactory(task: FakeWebSocketTask()),
+            sleeper: FakeSleeper()
+        )
+        let controller = UIHostingController(rootView: content
+            .environment(appState)
+            .environmentObject(auth)
+            .environmentObject(webSocket)
+            .environment(\.locale, appState.locale.nativeLocale)
+            .environment(\.timeZone, .gmt))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        self.window = window
+        controller.view.layoutIfNeeded()
+        return controller.view
+    }
+
+    private func views<Control: UIView>(of type: Control.Type, in view: UIView) -> [Control] {
+        let matching = (view as? Control).map { [$0] } ?? []
+        return matching + view.subviews.flatMap { views(of: type, in: $0) }
+    }
+
+    private func waitForHeight(of scroll: UIScrollView, where predicate: (CGFloat) -> Bool) async throws -> CGFloat {
+        try await waitFor("a matching scroll content height") {
+            let height = scroll.contentSize.height
+            return predicate(height) ? height : nil
+        }
+    }
+
+    private func waitFor<T>(_ description: String, _ value: () -> T?) async throws -> T {
+        for _ in 0..<60 {
+            if let result = value() { return result }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return try XCTUnwrap(value(), "Hosted view did not show \(description)")
+    }
+
+    func testStaleMarkKeepsTheMarkPriceAndDimsUnrealizedPnL() {
+        let position = makePosition(
+            publicId: "stale",
+            walletPublicId: "wallet-a",
+            unrealizedPnl: -124.875,
+            markPrice: 49875.125,
+            markStale: true
+        )
+
+        XCTAssertTrue(position.hasStaleMark)
+        XCTAssertEqual(StalePositionMark.priceLabel(for: position, locale: .us), "49,875.125")
+        XCTAssertEqual(PositionCard.unrealizedPnlColor(for: position, appState: .shared), .secondary)
+    }
+
+    func testFreshAndLegacyMarksKeepExistingUnrealizedPnLColors() {
+        let appState = AppState.shared
+        let fresh = makePosition(publicId: "fresh", walletPublicId: "wallet-a", unrealizedPnl: 100, markStale: false)
+        let legacy = makePosition(publicId: "legacy", walletPublicId: "wallet-a", unrealizedPnl: -100)
+
+        XCTAssertFalse(fresh.hasStaleMark)
+        XCTAssertFalse(legacy.hasStaleMark)
+        XCTAssertEqual(PositionCard.unrealizedPnlColor(for: fresh, appState: appState), .financialRising(for: appState))
+        XCTAssertEqual(PositionCard.unrealizedPnlColor(for: legacy, appState: appState), .financialFalling(for: appState))
+    }
+
+    func testStaleMarkAccessibilityLabelLocalizesTheTimestampInTheUsersTimeZone() throws {
+        let timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 7_200))
+        let label = StalePositionMark.accessibilityLabel(asOf: Self.baseTimestamp, locale: .pl, timeZone: timeZone)
+
+        XCTAssertTrue(label.hasPrefix("Nieaktualne. Wycena z "))
+        XCTAssertTrue(label.contains("00:13:20"))
+    }
+
+    func testStaleMarkAccessibilityLabelWithoutEvidenceTimeUsesTheBadgeLabel() {
+        XCTAssertEqual(StalePositionMark.accessibilityLabel(asOf: nil, locale: .us, timeZone: .gmt), "Stale")
     }
 
     func testDirectionForPositiveQuantityIsLong() {

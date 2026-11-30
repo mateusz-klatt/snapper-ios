@@ -76,7 +76,7 @@ struct WalletPicker: View {
         .accessibilityIdentifier("wallet.picker")
         .task {
             if viewModel == nil {
-                viewModel = WalletPickerViewModel(appState: appState)
+                viewModel = WalletPickerViewModel(api: appState.apiClient, appState: appState)
             }
             let previousPublicId = viewModel?.selectedWalletPublicId
             await viewModel?.loadWallets()

@@ -236,7 +236,7 @@ struct HomeView: View {
 
     private func loadLatestAlert() async {
         do {
-            let history = try await APIClient.shared.fetchAlertHistory(limit: 1)
+            let history = try await appState.apiClient.fetchAlertHistory(limit: 1, before: nil)
             latestAlert = Self.firstAlert(from: history)
         } catch {
             logger.error("Failed to fetch latest alert: \(error)")
@@ -399,15 +399,14 @@ struct HomeView: View {
                     VStack(alignment: .trailing, spacing: 4) {
                         Text(verbatim: position.unrealizedPnl?.formattedCurrency(in: appState.locale, code: "USD", fractionDigits: 2) ?? "—")
                             .font(.subheadline)
-                            .foregroundColor(
-                                position.unrealizedPnl.map {
-                                    $0 >= 0 ? Color.financialRising(for: appState) : Color.financialFalling(for: appState)
-                                } ?? Color.secondary
-                            )
+                            .foregroundColor(PositionCard.unrealizedPnlColor(for: position, appState: appState))
 
                         Text(LocalizedStringKey("home.position.unrealizedPnl"))
                             .font(.caption2)
                             .foregroundColor(.secondary)
+                        if position.hasStaleMark {
+                            StalePositionMark(position: position)
+                        }
                     }
                 }
                 .padding(.vertical, 8)
@@ -459,9 +458,10 @@ struct HomeView: View {
         isLoading = true
         errorMessage = nil
 
-        async let statusResult = APIClient.shared.fetchSystemStatus()
-        async let positionsResult = APIClient.shared.fetchPositions()
-        async let ordersResult = APIClient.shared.fetchOrders()
+        let api = appState.apiClient
+        async let statusResult = api.fetchSystemStatus()
+        async let positionsResult = api.fetchPositions()
+        async let ordersResult = api.fetchOrders()
 
         do {
             systemStatus = try await statusResult
