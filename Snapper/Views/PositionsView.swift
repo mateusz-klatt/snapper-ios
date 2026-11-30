@@ -105,7 +105,7 @@ struct PositionsView: View {
         }
         .task(id: appState.selectedWalletPublicId) {
             if viewModel == nil {
-                viewModel = PositionsViewModel(appState: appState)
+                viewModel = PositionsViewModel(api: appState.apiClient, appState: appState)
             }
             await viewModel?.load()
 

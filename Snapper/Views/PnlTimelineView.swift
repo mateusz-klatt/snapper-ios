@@ -35,7 +35,7 @@ struct PnlTimelineView: View {
         }
         .task {
             if viewModel == nil {
-                viewModel = PnlTimelineViewModel(appState: appState)
+                viewModel = PnlTimelineViewModel(api: appState.apiClient, appState: appState)
             }
         }
     }

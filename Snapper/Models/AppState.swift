@@ -50,6 +50,8 @@ final class AppState {
 
     var availableWallets: [WalletInfo] = []
 
+    var apiClient: APIClientProtocol { apiClientProvider() }
+
     /// Monotonic invalidation tick, bumped whenever the AI-review inbox
     /// records an accepted decision.
     ///
@@ -133,8 +135,8 @@ final class AppState {
     /// ``AuthService.shared``; resolving it eagerly during
     /// ``AppState.shared``'s init triggers a static-init cycle in
     /// production. The closure captures the symbol but defers
-    /// evaluation until ``syncLocaleToBackend(...)`` is invoked,
-    /// at which point both singletons are fully initialized.
+    /// evaluation until ``apiClient`` is accessed, when both singletons
+    /// are fully initialized.
     init(
         userDefaults: UserDefaults = .standard,
         preferredLanguagesProvider: @escaping () -> [String] = { Locale.preferredLanguages },
@@ -196,7 +198,7 @@ final class AppState {
         guard authService.hasPermission(.manageSelfAccount) else { return }
         let intendedLanguage = locale.catalogLanguage.rawValue
         do {
-            try await apiClientProvider().updateDefaultLanguage(intendedLanguage)
+            try await apiClient.updateDefaultLanguage(intendedLanguage)
             if Task.isCancelled {
                 return
             }
