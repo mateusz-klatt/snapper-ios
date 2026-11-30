@@ -6,7 +6,7 @@ import XCTest
 @MainActor
 final class PositionsViewTests: XCTestCase {
     private var window: UIWindow?
-    private var defaultsSuite: String?
+    private var defaultsSuite: (name: String, defaults: UserDefaults)?
 
     private static let baseTimestamp = Date(timeIntervalSince1970: 1_700_000_000)
 
@@ -28,7 +28,7 @@ final class PositionsViewTests: XCTestCase {
         window?.windowScene = nil
         window = nil
         if let defaultsSuite {
-            UserDefaults.standard.removePersistentDomain(forName: defaultsSuite)
+            defaultsSuite.defaults.removePersistentDomain(forName: defaultsSuite.name)
         }
         defaultsSuite = nil
         try await super.tearDown()
@@ -139,13 +139,31 @@ final class PositionsViewTests: XCTestCase {
 
     func testPositionsTimelineShowsSelectedWalletStaleMarksAndRefreshesThem() async throws {
         let api = MockAPIClient()
-        let stale = makePosition(publicId: "stale", walletPublicId: "wallet-a", markPrice: 12.5, markStale: true)
-        let fresh = makePosition(publicId: "fresh", walletPublicId: "wallet-b", markPrice: 19.5, markStale: false)
-        api.fetchPositionsHandler = { [stale, fresh] }
+        func candidate(markStale: Bool) -> PositionSnapshot {
+            makePosition(publicId: "candidate", walletPublicId: "wallet-a", markPrice: 12.5, markStale: markStale)
+        }
+        let staleCandidate = candidate(markStale: true)
+        let fresh = makePosition(publicId: "fresh", walletPublicId: "wallet-a", markPrice: 19.5, markStale: false)
+        let otherWallet = makePosition(publicId: "other-wallet", walletPublicId: "wallet-b", markPrice: 25.5, markStale: true)
+        let initialPositions = [staleCandidate, fresh, otherWallet]
+        let refreshedPositions = [candidate(markStale: false), fresh, otherWallet]
+        api.fetchPositionsHandler = { initialPositions }
         api.fetchWalletsHandler = { [] }
         let appState = try makeAppState(api: api)
-        appState.selectedWalletPublicId = "wallet-b"
+        appState.selectedWalletPublicId = "wallet-a"
+
+        let viewModel = PositionsViewModel(api: api, appState: appState)
+        viewModel.positions = initialPositions
+        XCTAssertEqual(viewModel.stalePositionsForSelectedWallet.map(\.publicId), [staleCandidate.publicId])
+        viewModel.positions = refreshedPositions
+        XCTAssertTrue(viewModel.stalePositionsForSelectedWallet.isEmpty)
+
         let root = try host(PositionsView(), appState: appState)
+        _ = try await waitFor("both selected-wallet positions") {
+            self.views(of: UICollectionView.self, in: root).first {
+                $0.numberOfSections > 0 && $0.numberOfItems(inSection: 0) == 2
+            }
+        }
 
         let picker = try await waitFor("positions picker") {
             self.views(of: UISegmentedControl.self, in: root).first {
@@ -158,9 +176,10 @@ final class PositionsViewTests: XCTestCase {
         let scroll = try await waitFor("timeline scroll view") {
             self.views(of: UIScrollView.self, in: root).first { !($0 is UICollectionView) && $0.contentSize.height > 0 }
         }
-        let freshHeight = scroll.contentSize.height
-        appState.selectedWalletPublicId = "wallet-a"
-        _ = try await waitForHeight(of: scroll, where: { $0 > freshHeight })
+        let staleHeight = scroll.contentSize.height
+        let card = UIHostingController(rootView: PositionCard(position: staleCandidate).environment(appState))
+        let cardHeight = card.sizeThatFits(in: scroll.bounds.size).height
+        XCTAssertGreaterThan(cardHeight, 0)
 
         let timelineReloaded = expectation(description: "Timeline reloads its wallet data")
         let positionsReloaded = expectation(description: "Positions refresh follows timeline refresh")
@@ -170,18 +189,21 @@ final class PositionsViewTests: XCTestCase {
         }
         api.fetchPositionsHandler = {
             positionsReloaded.fulfill()
-            return [fresh]
+            return refreshedPositions
         }
         let refresh = try XCTUnwrap(scroll.refreshControl)
         refresh.sendActions(for: .valueChanged)
         await fulfillment(of: [timelineReloaded, positionsReloaded], timeout: 3, enforceOrder: true)
-        _ = try await waitForHeight(of: scroll, where: { $0 == freshHeight })
+        _ = try await waitFor("the stale section to disappear, removing more height than one card") {
+            let height = scroll.contentSize.height
+            return staleHeight - height > cardHeight ? height : nil
+        }
     }
 
     private func makeAppState(api: MockAPIClient) throws -> AppState {
         let suite = "PositionsViewTests.\(UUID().uuidString)"
-        defaultsSuite = suite
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaultsSuite = (suite, defaults)
         let appState = AppState(userDefaults: defaults, apiClientProvider: { api })
         appState.locale = .us
         return appState
