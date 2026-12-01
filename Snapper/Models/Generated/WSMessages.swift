@@ -1312,6 +1312,7 @@ struct TickData: Codable, Sendable {
     let origin: String?
     let replayWindowStart: Date?
     let replayWindowEnd: Date?
+    let sourceAt: Date?
 
     enum CodingKeys: String, CodingKey {
         case type
@@ -1331,6 +1332,7 @@ struct TickData: Codable, Sendable {
         case origin
         case replayWindowStart = "replay_window_start"
         case replayWindowEnd = "replay_window_end"
+        case sourceAt = "source_at"
     }
 }
 
