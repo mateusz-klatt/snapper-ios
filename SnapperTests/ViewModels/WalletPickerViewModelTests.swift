@@ -14,6 +14,7 @@ final class WalletPickerViewModelTests: XCTestCase {
 
     private var mockAPI: MockAPIClient!
     private var appState: AppState!
+    private var userDefaults: UserDefaults!
 
     override func setUp() async throws {
         try await super.setUp()
@@ -23,6 +24,7 @@ final class WalletPickerViewModelTests: XCTestCase {
         let suiteName = "WalletPickerViewModelTests-\(UUID().uuidString)"
         let userDefaults = UserDefaults(suiteName: suiteName)!
         userDefaults.removePersistentDomain(forName: suiteName)
+        self.userDefaults = userDefaults
         appState = AppState(userDefaults: userDefaults)
         /// Pin the locale to ``.us`` so the picker's catalog lookups
         /// resolve to English regardless of the host machine's
@@ -33,6 +35,7 @@ final class WalletPickerViewModelTests: XCTestCase {
     override func tearDown() async throws {
         mockAPI = nil
         appState = nil
+        userDefaults = nil
         try await super.tearDown()
     }
 
@@ -135,17 +138,33 @@ final class WalletPickerViewModelTests: XCTestCase {
         XCTAssertEqual(appState.selectedWalletPublicId, "p-visible-1")
     }
 
-    func testLoadWalletsWithEmptyVisibleListLeavesAvailableWalletsEmpty() async {
+    /// Access to the last visible wallet was revoked: a successful fetch
+    /// with zero wallets must clear the persisted selection so it can
+    /// never be replayed as a refresh wallet hint.
+    func testLoadWalletsEmptyVisibleListClearsPersistedSelection() async {
         appState.selectedWalletPublicId = "p-stale-invisible"
+        XCTAssertEqual(userDefaults.string(forKey: "selected_wallet_public_id"), "p-stale-invisible")
         let viewModel = makeViewModel()
         mockAPI.fetchWalletsHandler = { [] }
 
         await viewModel.loadWallets()
 
         XCTAssertTrue(appState.availableWallets.isEmpty)
-        XCTAssertFalse(
-            appState.availableWallets.contains(where: { $0.publicId == appState.selectedWalletPublicId })
-        )
+        XCTAssertNil(appState.selectedWalletPublicId)
+        XCTAssertNil(userDefaults.string(forKey: "selected_wallet_public_id"))
+    }
+
+    /// A failed fetch says nothing about visibility, so the persisted
+    /// selection survives it.
+    func testLoadWalletsFailureKeepsPersistedSelection() async {
+        appState.selectedWalletPublicId = "p-cached"
+        let viewModel = makeViewModel()
+        mockAPI.fetchWalletsHandler = { throw APIError.httpError(503) }
+
+        await viewModel.loadWallets()
+
+        XCTAssertEqual(appState.selectedWalletPublicId, "p-cached")
+        XCTAssertEqual(userDefaults.string(forKey: "selected_wallet_public_id"), "p-cached")
     }
 
     /// Empty fetch result with no prior cache: do not fabricate a
