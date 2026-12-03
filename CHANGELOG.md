@@ -6,6 +6,14 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.1.1] — 2026-12-03
+
+### Changed
+
+- TestFlight build of the current app, including the fixes and dependency
+  updates merged since 3.1.0. App Store Connect closes the 3.1.0 train for new
+  builds once 3.1.0 is approved, so this build moves to 3.1.1.
+
 ## [3.1.0] — 2026-08-01
 
 ### Added
