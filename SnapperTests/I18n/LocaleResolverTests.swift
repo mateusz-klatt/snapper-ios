@@ -7,7 +7,7 @@ import XCTest
 final class LocaleResolverTests: XCTestCase {
 
     func testEmptyArrayResolvesToDefault() {
-        XCTAssertEqual(LocaleResolver.resolveFromPreferredLanguages([]), .ie)
+        XCTAssertEqual(LocaleResolver.resolveFromPreferredLanguages([]), .us)
     }
 
     func testFirstSupportedLanguageWins_PLBeforeUS() {
@@ -41,7 +41,7 @@ final class LocaleResolverTests: XCTestCase {
     func testUnsupportedLanguageFallsThroughToDefault() {
         XCTAssertEqual(
             LocaleResolver.resolveFromPreferredLanguages(["xx-YY"]),
-            .ie
+            .us
         )
     }
 
@@ -167,7 +167,7 @@ final class LocaleResolverTests: XCTestCase {
                 preferredLanguages: [],
                 localeKey: "snapper-locale"
             ),
-            .ie
+            .us
         )
     }
 }

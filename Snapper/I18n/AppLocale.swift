@@ -31,8 +31,7 @@ enum AppLocale: String, CaseIterable, Codable, Sendable, Hashable, Identifiable 
 
     /// Locale picked when neither stored UserDefaults nor the
     /// device's preferred languages resolve to a supported code.
-    /// Aligned with web v3's ``DEFAULT_LOCALE``.
-    static let defaultLocale: AppLocale = .ie
+    static let defaultLocale: AppLocale = .us
 
     /// Two regional-indicator codepoints composed from the
     /// uppercase ISO code. Renders as the country's flag emoji on

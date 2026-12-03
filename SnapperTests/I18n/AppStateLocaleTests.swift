@@ -17,13 +17,21 @@ final class AppStateLocaleTests: XCTestCase {
         return defaults
     }
 
-    func testEmptyDefaultsEmptyPreferredFallsBackToIE() {
+    func testEmptyDefaultsEmptyPreferredFallsBackToUS() {
         let defaults = makeIsolatedDefaults()
         let state = AppState(
             userDefaults: defaults,
             preferredLanguagesProvider: { [] }
         )
-        XCTAssertEqual(state.locale, .ie)
+        XCTAssertEqual(state.locale, .us)
+    }
+
+    func testEmptyDefaultsUnsupportedPreferredLanguageFallsBackToUS() {
+        let state = AppState(
+            userDefaults: makeIsolatedDefaults(),
+            preferredLanguagesProvider: { ["eo"] }
+        )
+        XCTAssertEqual(state.locale, .us)
     }
 
     func testEmptyDefaultsPLPreferredResolvesToPL() {
