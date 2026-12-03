@@ -6,6 +6,14 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.0.0] — 2026-12-03
+
+### Changed
+
+- The app version moves to 4.0.0, aligned with the Snapper 4.0.0 Android app, and
+  includes the fixes and dependency updates merged since 3.1.0. The backend stays
+  compatible with the 3.1.0 (30) App Store client.
+
 ## [3.1.0] — 2026-08-01
 
 ### Added
