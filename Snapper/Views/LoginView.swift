@@ -4,8 +4,6 @@ struct LoginView: View {
     @Environment(AppState.self) private var appState
     @State private var viewModel = LoginViewModel()
     @State private var advancedExpanded = false
-    @State private var backendDraft = ""
-    @State private var displayedBackendURL = AppConfig.baseURL
 
     var body: some View {
         NavigationView {
@@ -87,24 +85,17 @@ struct LoginView: View {
                                 .foregroundColor(.secondary)
 
                             BackendURLEditor(
-                                draft: $backendDraft,
-                                allowReset: BackendURLStore.shared.hasOverride(),
+                                draft: $viewModel.backendDraft,
+                                allowReset: viewModel.hasBackendOverride,
                                 onSave: { url in
-                                    BackendURLStore.shared.saveOverride(url)
-                                    displayedBackendURL = AppConfig.baseURL
-                                    backendDraft = ""
+                                    viewModel.saveBackendOverride(url)
                                     advancedExpanded = false
                                 },
                                 onReset: {
-                                    BackendURLStore.shared.clearOverride()
-                                    displayedBackendURL = AppConfig.baseURL
-                                    backendDraft = ""
+                                    viewModel.resetBackendOverride()
                                     advancedExpanded = false
                                 },
-                                onCancel: {
-                                    backendDraft = ""
-                                    advancedExpanded = false
-                                }
+                                onCancel: { advancedExpanded = false }
                             )
                         }
                         .padding(.vertical, 8)
@@ -112,6 +103,9 @@ struct LoginView: View {
                         Text(LocalizedStringKey("auth.login.advancedDisclosure"))
                             .font(.footnote)
                             .foregroundColor(.textSecondary)
+                    }
+                    .onChange(of: advancedExpanded) { _, isExpanded in
+                        if isExpanded { viewModel.refillBackendDraft() }
                     }
                     .padding(.horizontal, 32)
 
@@ -137,7 +131,7 @@ struct LoginView: View {
         return String(
             format: template,
             locale: appState.locale.nativeLocale,
-            displayedBackendURL
+            viewModel.displayedBackendURL
         )
     }
 

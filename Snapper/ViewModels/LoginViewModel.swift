@@ -28,11 +28,41 @@ final class LoginViewModel {
     var username = ""
     var password = ""
     var isLoading = false
+    var backendDraft: String
+    private(set) var displayedBackendURL: String
 
     private let authService: AuthService
+    private let backendURLStore: BackendURLStore
 
-    init(authService: AuthService = .shared) {
+    init(authService: AuthService = .shared, backendURLStore: BackendURLStore = .shared) {
         self.authService = authService
+        self.backendURLStore = backendURLStore
+        let currentURL = backendURLStore.currentEffectiveURL().absoluteString
+        self.backendDraft = currentURL
+        self.displayedBackendURL = currentURL
+    }
+
+    var hasBackendOverride: Bool {
+        return backendURLStore.hasOverride()
+    }
+
+    func refillBackendDraft() {
+        backendDraft = displayedBackendURL
+    }
+
+    func saveBackendOverride(_ url: URL) {
+        backendURLStore.saveOverride(url)
+        reloadBackendURL()
+    }
+
+    func resetBackendOverride() {
+        backendURLStore.clearOverride()
+        reloadBackendURL()
+    }
+
+    private func reloadBackendURL() {
+        displayedBackendURL = backendURLStore.currentEffectiveURL().absoluteString
+        refillBackendDraft()
     }
 
     var isLoginEnabled: Bool {

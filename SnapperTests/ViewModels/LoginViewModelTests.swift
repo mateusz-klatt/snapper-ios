@@ -57,6 +57,38 @@ final class LoginViewModelTests: XCTestCase {
         }
     }
 
+    func testBackendDraftPrefillsBundledURLAndRestoresItAfterReset() throws {
+        let suiteName = "test.LoginViewModelTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = BackendURLStore(userDefaults: defaults)
+        let bundledURL = AppConfig.AppConfiguration.load().baseURL
+        let viewModel = LoginViewModel(authService: mockAuthService, backendURLStore: store)
+
+        XCTAssertFalse(bundledURL.isEmpty)
+        XCTAssertEqual(viewModel.backendDraft, bundledURL)
+        XCTAssertEqual(viewModel.displayedBackendURL, bundledURL)
+        XCTAssertFalse(viewModel.hasBackendOverride)
+
+        let customURL = "https://custom.example.com"
+        viewModel.backendDraft = customURL
+        XCTAssertEqual(store.currentEffectiveURL().absoluteString, bundledURL)
+        viewModel.saveBackendOverride(try XCTUnwrap(BackendURLStore.canonicalize(viewModel.backendDraft)))
+        XCTAssertEqual(viewModel.displayedBackendURL, customURL)
+        XCTAssertEqual(store.currentEffectiveURL().absoluteString, customURL)
+        XCTAssertTrue(viewModel.hasBackendOverride)
+
+        viewModel.backendDraft = "unfinished edit"
+        viewModel.refillBackendDraft()
+        XCTAssertEqual(viewModel.backendDraft, customURL)
+
+        viewModel.resetBackendOverride()
+        XCTAssertEqual(viewModel.backendDraft, bundledURL)
+        XCTAssertEqual(viewModel.displayedBackendURL, bundledURL)
+        XCTAssertEqual(store.currentEffectiveURL().absoluteString, bundledURL)
+        XCTAssertFalse(viewModel.hasBackendOverride)
+    }
+
     func testIsLoginEnabledWhenFieldsEmpty() async {
         let viewModel = await createViewModel()
         await MainActor.run {
@@ -105,12 +137,14 @@ final class LoginViewModelTests: XCTestCase {
 
     func testLoginSuccess() async {
         let viewModel = await createViewModel()
+        let expectedLoginURL = viewModel.displayedBackendURL + AppConfig.apiPrefix + AppConfig.Endpoints.login
 
         var requestCount = 0
         MockURLProtocol.requestHandler = { request in
             requestCount += 1
 
             if requestCount == 1 {
+                XCTAssertEqual(request.url?.absoluteString, expectedLoginURL)
 
                 let json: [String: Any] = [
                     "sequence_id": 1,
