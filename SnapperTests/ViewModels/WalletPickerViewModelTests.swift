@@ -118,6 +118,36 @@ final class WalletPickerViewModelTests: XCTestCase {
         )
     }
 
+    /// A persisted selection absent from the user's loaded visible
+    /// wallets (for example, from another backend or revoked access)
+    /// must be dropped before any refresh hint is sent.
+    func testLoadWalletsClearsInvisiblePersistedSelectionAndFallsBackToFirstVisible() async {
+        appState.selectedWalletPublicId = "p-stale-invisible"
+        let viewModel = makeViewModel()
+        let wallets = [
+            makeWallet(publicId: "p-visible-1"),
+            makeWallet(publicId: "p-visible-2"),
+        ]
+        mockAPI.fetchWalletsHandler = { wallets }
+
+        await viewModel.loadWallets()
+
+        XCTAssertEqual(appState.selectedWalletPublicId, "p-visible-1")
+    }
+
+    func testLoadWalletsWithEmptyVisibleListLeavesAvailableWalletsEmpty() async {
+        appState.selectedWalletPublicId = "p-stale-invisible"
+        let viewModel = makeViewModel()
+        mockAPI.fetchWalletsHandler = { [] }
+
+        await viewModel.loadWallets()
+
+        XCTAssertTrue(appState.availableWallets.isEmpty)
+        XCTAssertFalse(
+            appState.availableWallets.contains(where: { $0.publicId == appState.selectedWalletPublicId })
+        )
+    }
+
     /// Empty fetch result with no prior cache: do not fabricate a
     /// selection. The picker capsule then surfaces "Select wallet"
     /// or "Wallets unavailable" depending on the error state.

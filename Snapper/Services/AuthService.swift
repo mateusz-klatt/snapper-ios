@@ -107,6 +107,7 @@ class AuthService: ObservableObject {
                 decoder.dateDecodingStrategy = .iso8601
                 let loginResponse = try decoder.decode(LoginResponse.self, from: data)
                 currentUser = loginResponse.payload.user
+                appStateProvider().availableWallets = []
                 self.error = nil
                 /// Persist the locale BEFORE flipping ``isAuthenticated``.
                 /// Flipping the @Published bool triggers the root view's
@@ -198,6 +199,7 @@ class AuthService: ObservableObject {
             self.wsToken = nil
             self.currentUser = nil
             self.isAuthenticated = false
+            self.appStateProvider().availableWallets = []
             self.isLoggingOut = false
             self.logoutTask = nil
         }
@@ -287,6 +289,13 @@ class AuthService: ObservableObject {
 
     func selectActiveWallet(_ publicId: String) async -> Bool {
         guard !isLoggingOut, currentUser != nil else { return false }
+        let appState = appStateProvider()
+        guard appState.availableWallets.contains(where: { $0.publicId == publicId }) else {
+            if !appState.availableWallets.isEmpty, appState.selectedWalletPublicId == publicId {
+                appState.selectedWalletPublicId = nil
+            }
+            return false
+        }
         if currentUser?.activeWalletPublicId == publicId {
             return true
         }
@@ -322,6 +331,11 @@ class AuthService: ObservableObject {
         guard refreshGeneration == generation,
               !isLoggingOut,
               currentUser != nil else {
+            return nil
+        }
+
+        if let requestedWalletId = payload?.activeWalletPublicId,
+           !appStateProvider().availableWallets.contains(where: { $0.publicId == requestedWalletId }) {
             return nil
         }
 
@@ -431,8 +445,25 @@ class AuthService: ObservableObject {
         do {
             let (data, response) = try await session.data(for: request)
 
-            guard let httpResponse = response as? HTTPURLResponse,
-                  httpResponse.statusCode == 200 else {
+            guard let httpResponse = response as? HTTPURLResponse else {
+                return nil
+            }
+
+            if httpResponse.statusCode == 404,
+               let rejectedWalletId = payload?.activeWalletPublicId {
+                guard !Task.isCancelled, !isLoggingOut else {
+                    return nil
+                }
+                logger.warning("Refresh rejected invisible wallet hint; clearing selection and retrying without hint")
+                let appState = appStateProvider()
+                if appState.selectedWalletPublicId == rejectedWalletId {
+                    appState.selectedWalletPublicId = nil
+                }
+                appState.availableWallets.removeAll { $0.publicId == rejectedWalletId }
+                return await performRefresh(payload: nil)
+            }
+
+            guard httpResponse.statusCode == 200 else {
                 return nil
             }
 

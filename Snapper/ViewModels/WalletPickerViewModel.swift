@@ -71,6 +71,11 @@ final class WalletPickerViewModel {
             let wallets = try await api.fetchWallets()
             appState.availableWallets = wallets
             loadError = nil
+            if !wallets.isEmpty,
+               let selected = appState.selectedWalletPublicId,
+               !wallets.contains(where: { $0.publicId == selected }) {
+                appState.selectedWalletPublicId = nil
+            }
             if appState.selectedWalletPublicId == nil, let first = wallets.first {
                 appState.selectedWalletPublicId = first.publicId
             }

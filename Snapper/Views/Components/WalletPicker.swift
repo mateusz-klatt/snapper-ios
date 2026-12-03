@@ -80,10 +80,18 @@ struct WalletPicker: View {
             }
             let previousPublicId = viewModel?.selectedWalletPublicId
             await viewModel?.loadWallets()
-            if let publicId = viewModel?.selectedWalletPublicId {
+            if let publicId = viewModel?.selectedWalletPublicId,
+               viewModel?.availableWallets.contains(where: { $0.publicId == publicId }) == true {
                 let didSelect = await authService.selectActiveWallet(publicId)
                 if !didSelect {
-                    viewModel?.selectWallet(previousPublicId)
+                    let validPrevious = previousPublicId.flatMap { previous in
+                        (viewModel?.availableWallets.contains(where: { $0.publicId == previous }) == true)
+                            ? previous
+                            : nil
+                    }
+                    viewModel?.selectWallet(
+                        viewModel?.selectedWalletPublicId == nil ? nil : validPrevious
+                    )
                 }
             }
         }
