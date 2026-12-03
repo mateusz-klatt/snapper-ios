@@ -47,21 +47,18 @@ final class LoginViewModel {
     }
 
     func refillBackendDraft() {
-        backendDraft = displayedBackendURL
+        let currentURL = backendURLStore.currentEffectiveURL().absoluteString
+        displayedBackendURL = currentURL
+        backendDraft = currentURL
     }
 
     func saveBackendOverride(_ url: URL) {
         backendURLStore.saveOverride(url)
-        reloadBackendURL()
+        refillBackendDraft()
     }
 
     func resetBackendOverride() {
         backendURLStore.clearOverride()
-        reloadBackendURL()
-    }
-
-    private func reloadBackendURL() {
-        displayedBackendURL = backendURLStore.currentEffectiveURL().absoluteString
         refillBackendDraft()
     }
 

@@ -114,6 +114,7 @@ struct LoginView: View {
                 .padding(.top, 16)
             }
             .navigationBarHidden(true)
+            .onAppear { viewModel.refillBackendDraft() }
             .task { await runDevAutoLoginIfRequested() }
         }
     }
