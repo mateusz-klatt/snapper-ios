@@ -97,10 +97,14 @@ final class BackendURLStore: @unchecked Sendable {
         return lock.withLock { $0.override != nil }
     }
 
-    /// Persist a canonicalized override and update the cached
-    /// effective URL. Callers MUST validate via ``canonicalize``
-    /// first; passing an unvalidated URL is undefined behavior.
+    /// Persist a canonicalized override and update the cached effective
+    /// URL. Saving the bundled default removes the override. Callers
+    /// must validate via ``canonicalize`` first.
     func saveOverride(_ url: URL) {
+        if Self.canonicalize(bundledBaseURL().absoluteString) == url {
+            clearOverride()
+            return
+        }
         lock.withLock { state in
             state.override = url
         }
