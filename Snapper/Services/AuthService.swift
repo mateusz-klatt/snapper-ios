@@ -47,6 +47,10 @@ class AuthService: ObservableObject {
 
     private let appStateProvider: @Sendable @MainActor () -> AppState
 
+    /// Sends one auth request and returns the accepted response.
+    typealias AuthTransport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    private let authTransport: AuthTransport
+
     /// Initialize the auth service.
     ///
     /// ``appStateProvider`` is a lazy closure rather than a stored
@@ -57,12 +61,18 @@ class AuthService: ObservableObject {
     /// re-enter the chain. The closure captures the symbol but does
     /// not evaluate it until ``login()`` calls it after both
     /// singletons are fully initialized.
+    ///
+    /// ``authTransport`` sends the login, refresh and logout requests;
+    /// it defaults to ``URLSession/authData(for:)`` on ``session``.
+    /// Tests replace it to hold a reply past a cancellation.
     init(
         session: URLSession = .shared,
         apiBaseURLProvider: @MainActor @escaping () -> String = { AppConfig.apiBaseURL },
-        appStateProvider: @escaping @Sendable @MainActor () -> AppState = { AppState.shared }
+        appStateProvider: @escaping @Sendable @MainActor () -> AppState = { AppState.shared },
+        authTransport: AuthTransport? = nil
     ) {
         self.session = session
+        self.authTransport = authTransport ?? { request in try await session.authData(for: request) }
         self.apiBaseURLProvider = apiBaseURLProvider
         self.appStateProvider = appStateProvider
     }
@@ -108,7 +118,7 @@ class AuthService: ObservableObject {
         attachStoredCookies(to: &request)
 
         do {
-            let (data, response) = try await session.authData(for: request)
+            let (data, response) = try await authTransport(request)
 
             guard let httpResponse = response as? HTTPURLResponse else {
                 self.error = .invalidResponse
@@ -260,7 +270,7 @@ class AuthService: ObservableObject {
         }
 
         do {
-            _ = try await session.authData(for: request)
+            _ = try await authTransport(request)
         } catch {
             /// Network-level logout failure is non-fatal: local session is
             /// still cleared in `logout()`, but server-side blacklist may
@@ -469,7 +479,15 @@ class AuthService: ObservableObject {
     /// ``fetchFreshWsToken()`` with the failure kind kept, for the
     /// callers that decide whether a failed refresh ends the session.
     func refreshWsToken() async -> WsTokenRefresh {
-        switch await rotate(payload: nil) {
+        await refreshWsToken(pinnedTo: sessionPin())
+    }
+
+    /// ``refreshWsToken()`` for the session ``pin`` names. A pin that is
+    /// no longer current reports ``WsTokenRefresh/superseded`` without
+    /// a request, so a stale caller never refreshes the session that
+    /// replaced its own.
+    func refreshWsToken(pinnedTo pin: SessionPin) async -> WsTokenRefresh {
+        switch await rotate(payload: nil, pin: pin) {
         case .refreshed(let data):
             return .token(data.wsToken)
         case .redirectRefused:
@@ -479,6 +497,40 @@ class AuthService: ObservableObject {
         case .rejected, .unavailable:
             return .failed
         }
+    }
+
+    /// The session as it is now; see ``SessionPin``.
+    func sessionPin() -> SessionPin {
+        SessionPin(epoch: sessionEpoch, generation: refreshGeneration, baseURL: apiBaseURLProvider())
+    }
+
+    /// Whether ``pin`` still names the current session and no logout is
+    /// running.
+    func isSessionCurrent(_ pin: SessionPin) -> Bool {
+        !isLoggingOut && sessionPin() == pin
+    }
+
+    /// Log out only while ``pin`` still names the current session. A
+    /// caller that pinned a session which has since been replaced must
+    /// not tear down its replacement, so this is then a no-op.
+    func logoutIfCurrent(_ pin: SessionPin) async {
+        guard !Task.isCancelled, isSessionCurrent(pin) else {
+            logger.info("Skipping a logout requested by a cancelled caller or for a replaced session")
+            return
+        }
+        await logout()
+    }
+
+    /// The pin and the request snapshot in one main-actor step; the URL
+    /// always uses the pin's backend.
+    func requestContext(for target: RequestTarget) -> RequestContext {
+        let pin = sessionPin()
+        return RequestContext(pin: pin, baseURL: pin.baseURL, target: target)
+    }
+
+    func replayContext(for target: RequestTarget, ifCurrent pin: SessionPin) -> RequestContext? {
+        guard !Task.isCancelled, isSessionCurrent(pin) else { return nil }
+        return RequestContext(pin: pin, baseURL: pin.baseURL, target: target)
     }
 
     func selectActiveWallet(_ publicId: String) async -> Bool {
@@ -497,37 +549,57 @@ class AuthService: ObservableObject {
     }
 
     private func refresh(payload: RefreshTokenPayload? = nil) async -> RefreshData? {
-        await rotate(payload: payload).data
+        await rotate(payload: payload, pin: sessionPin())
+            .data
+    }
+
+    /// Whether the calling task still owns the session ``pin`` names:
+    /// the pin is current, no logout is running and the caller was not
+    /// cancelled. Checked at entry and after every wait, so a caller
+    /// never acts on, or starts, refresh work for a replaced session.
+    private func callerOwnsSession(_ pin: SessionPin) -> Bool {
+        !Task.isCancelled && isSessionCurrent(pin)
     }
 
     /// Single-flight session rotation behind ``refresh(payload:)``.
-    /// Work that belongs to a torn-down session reports ``.rejected``,
-    /// matching what callers did before with a `nil` refresh.
-    private func rotate(payload: RefreshTokenPayload?) async -> RefreshAttempt {
-        let generation = refreshGeneration
-        guard !isLoggingOut, currentUser != nil else { return .rejected }
+    ///
+    /// ``pin`` is the session the caller acts for. Work that lost that
+    /// session to a logout, login or backend change reports
+    /// ``RefreshAttempt/superseded``: the pin moved, a logout is
+    /// running, or the caller or the request task was cancelled. That
+    /// holds whether the request succeeded, failed in transport or got
+    /// an HTTP error, for the caller that owns the request and for every
+    /// caller that shared it, and it is checked again after each wait.
+    /// A cancelled caller stops waiting for the shared request without
+    /// cancelling it for the other callers. Such a result never logs
+    /// out, because the session that replaced this one may already be
+    /// signed in. ``RefreshAttempt/rejected`` stays for a backend
+    /// refusal while the request still owned the session, for no
+    /// signed-in user, and for a wallet hint the backend already
+    /// rejected.
+    private func rotate(payload: RefreshTokenPayload?, pin: SessionPin) async -> RefreshAttempt {
+        guard callerOwnsSession(pin) else { return .superseded }
+        guard currentUser != nil else { return .rejected }
 
         /// Payload callers that need a different wallet scope wait for
         /// every already-running rotation before taking ownership of
         /// the slot. Re-evaluating the slot in a loop matters: several
         /// waiters can resume from the same task, and only the first may
         /// create the next request. The others must observe and await it
-        /// instead of starting concurrent one-use refresh rotations.
+        /// instead of starting concurrent one-use refresh rotations. A
+        /// superseded rotation ends the wait: its session is gone, so no
+        /// new request may carry this caller's wallet hint.
         while let existing = refreshTask {
             let fresh = await existing.value
-            guard refreshGeneration == generation, !isLoggingOut else {
-                return .rejected
-            }
+            guard callerOwnsSession(pin) else { return .superseded }
+            if case .superseded = fresh { return .superseded }
             if refreshResult(fresh.data, satisfies: payload) {
                 return fresh
             }
         }
 
-        guard refreshGeneration == generation,
-              !isLoggingOut,
-              currentUser != nil else {
-            return .rejected
-        }
+        guard callerOwnsSession(pin) else { return .superseded }
+        guard currentUser != nil else { return .rejected }
 
         /// A wallet the backend already rejected in this session is
         /// never sent as a hint again. Only wallet selection sends a
@@ -546,35 +618,32 @@ class AuthService: ObservableObject {
                 /// A cancelled task may finish after a new session has
                 /// started. Clear only the exact slot this task owns so
                 /// stale work cannot erase a replacement refresh.
-                if self.refreshGeneration == generation,
-                   self.refreshTaskId == taskId {
+                if self.refreshTaskId == taskId {
                     self.refreshTask = nil
                     self.refreshTaskId = nil
                 }
             }
-            guard !Task.isCancelled,
-                  self.refreshGeneration == generation,
-                  !self.isLoggingOut,
-                  self.currentUser != nil else {
+            /// The request goes to the backend of ``pin``, never to one
+            /// chosen after it, and only while ``pin`` is current.
+            let refreshPin = RefreshPin(baseURL: pin.baseURL) { [weak self] in
+                self?.callerOwnsSession(pin) ?? false
+            }
+            guard refreshPin.stillOwnsSession() else {
+                return .superseded
+            }
+            guard self.currentUser != nil else {
                 return .rejected
             }
-            let epoch = self.sessionEpoch
-            let pin = RefreshPin(baseURL: self.apiBaseURLProvider()) { [weak self] in
-                guard let self else { return false }
-                return !Task.isCancelled
-                    && self.refreshGeneration == generation
-                    && self.sessionEpoch == epoch
-                    && !self.isLoggingOut
-            }
-            let attempt = await self.performRefresh(payload: payload, pin: pin)
-            /// Bail out before the slot write if logout cancelled
-            /// the task while the refresh was in flight — applying
-            /// a freshly-minted token to a torn-down session would
-            /// bind the next login to the prior session's
-            /// backend-side state for that token's lifetime.
-            if Task.isCancelled ||
-                self.refreshGeneration != generation ||
-                self.isLoggingOut {
+            let attempt = await self.performRefresh(payload: payload, pin: refreshPin)
+            /// Bail out before the slot write if a logout, login or
+            /// backend change took over the session while the refresh
+            /// was in flight — applying a freshly-minted token to a
+            /// torn-down session would bind the next login to the prior
+            /// session's backend-side state for that token's lifetime.
+            /// The same pin decides every outcome, so a transport or
+            /// HTTP error from the old request is ``superseded`` too and
+            /// never logs out the session that replaced it.
+            guard refreshPin.stillOwnsSession() else {
                 return .superseded
             }
             if let freshToken = attempt.data {
@@ -583,9 +652,7 @@ class AuthService: ObservableObject {
                 await DeviceRegistrationService.shared().updatePermission(
                     canRegister: self.hasPermission(.manageSelfAccount)
                 )
-                guard !Task.isCancelled,
-                      self.refreshGeneration == generation,
-                      !self.isLoggingOut else {
+                guard refreshPin.stillOwnsSession() else {
                     return .superseded
                 }
             }
@@ -593,7 +660,9 @@ class AuthService: ObservableObject {
         }
         refreshTask = task
         refreshTaskId = taskId
-        return await task.value
+        let attempt = await task.value
+        guard callerOwnsSession(pin) else { return .superseded }
+        return attempt
     }
 
     /// Decide whether a completed rotation already fulfilled the
@@ -632,12 +701,12 @@ class AuthService: ObservableObject {
     ) async -> RefreshAttempt {
         let baseURL = pin.baseURL
         guard var request = makeRefreshRequest(payload: payload, baseURL: baseURL) else {
-            return .rejected
+            return .unavailable
         }
         attachStoredCookies(to: &request)
 
         do {
-            let (data, response) = try await session.authData(for: request)
+            let (data, response) = try await authTransport(request)
 
             guard let httpResponse = response as? HTTPURLResponse else {
                 return .unavailable
@@ -732,7 +801,7 @@ extension AuthService {
         _ rejectedWalletId: String,
         pin: RefreshPin
     ) async -> RefreshAttempt {
-        guard !Task.isCancelled, !isLoggingOut else { return .rejected }
+        guard pin.stillOwnsSession() else { return .superseded }
         logger.warning("Refresh rejected an invisible wallet hint; clearing the selection and retrying without a hint")
         let appState = appStateProvider()
         if appState.selectedWalletPublicId == rejectedWalletId {
@@ -792,9 +861,9 @@ struct RefreshPin {
 }
 
 /// Result of one ``/auth/refresh`` attempt. ``rejected`` means the
-/// backend refused the session (or the attempt belongs to a session
-/// that has since ended); ``unavailable`` is a transient failure such
-/// as no network, a timeout or a server error.
+/// backend refused the session while the attempt still owned it, or
+/// there is no signed-in user; ``unavailable`` is a transient failure
+/// such as no network, a timeout or a server error.
 enum RefreshAttempt: Sendable {
     case refreshed(RefreshData)
     case rejected
@@ -802,9 +871,10 @@ enum RefreshAttempt: Sendable {
     /// ``SameOriginRedirectPolicy`` refused the response. Transient for
     /// every caller; see ``WsTokenRefresh/redirectRefused``.
     case redirectRefused
-    /// The refresh completed, but a login, logout or backend change took
-    /// over the session meanwhile, so its result and cookies were
-    /// dropped. Not a rejection: callers must not log out because of it.
+    /// A login, logout or backend change took over the session while the
+    /// refresh ran, so its result and cookies were dropped, whether it
+    /// succeeded or failed. Not a rejection: callers must not log out
+    /// because of it.
     case superseded
 
     var data: RefreshData? {

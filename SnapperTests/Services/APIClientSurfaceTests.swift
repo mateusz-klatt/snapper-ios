@@ -445,8 +445,8 @@ final class APIClientSurfaceTests: XCTestCase {
             .value: "desk-csrf-token",
             .secure: "TRUE"
         ]))
-        HTTPCookieStorage.shared.setCookie(cookie)
-        defer { HTTPCookieStorage.shared.deleteCookie(cookie) }
+        let jar = try XCTUnwrap(mockSession.configuration.httpCookieStorage)
+        jar.setCookie(cookie)
 
         let requests = self.requests!
         MockURLProtocol.requestHandler = { request in

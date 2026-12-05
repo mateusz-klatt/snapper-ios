@@ -13,6 +13,18 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An empty Orders tab now says so: Open shows "No open orders", Recent shows
   "No recent orders" and Fills shows "No fills", instead of a blank area. The
   "+" button for a new order stays in the toolbar (#254).
+- Signing out and back in while a session refresh was still running no longer
+  signs the new session out again when that old refresh finishes, whether it
+  succeeded or failed (#256).
+- Switching the backend while a session refresh was running no longer signs the
+  user out when the old backend's refresh fails with a network error (#256).
+- A request whose session expired just as the user signed out, signed back in
+  or switched the backend no longer refreshes, retries against or signs out the
+  new session, and a wallet chosen during a backend switch is no longer sent to
+  the new backend. Leaving a screen while its request is recovering a session
+  no longer signs the user out (#256).
+- A token refresh that finishes after the live connection was closed and
+  reopened no longer closes the new connection (#256).
 
 ### Changed
 

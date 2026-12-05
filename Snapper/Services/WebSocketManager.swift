@@ -557,9 +557,22 @@ class WebSocketManager: ObservableObject {
         }
     }
 
+    /// Whether a refresh started for ``socket`` may still act. A
+    /// refresh whose task was cancelled (a disconnect cancels the
+    /// proactive reauth), or whose socket has since been replaced by a
+    /// reconnect, is ignored entirely: no frame, no drop, no logout, so
+    /// stale work can never close or sign out the replacement socket.
+    private func ownsSocket(_ socket: WebSocketTaskProtocol?) -> Bool {
+        guard !Task.isCancelled, isLiveSession, let socket, let current = webSocketTask else {
+            return false
+        }
+        return socket === current
+    }
+
     private func performAuthentication() async {
+        let socket = webSocketTask
         let refresh = await authService.refreshWsToken()
-        guard isLiveSession else { return }
+        guard ownsSocket(socket) else { return }
         switch refresh {
         case .token(let token):
             sendEnvelope(["type": "authenticate", "ws_token": token], counter: .control)
@@ -576,8 +589,9 @@ class WebSocketManager: ObservableObject {
     }
 
     private func performReauthentication() async {
+        let socket = webSocketTask
         let refresh = await authService.refreshWsToken()
-        guard isLiveSession else { return }
+        guard ownsSocket(socket) else { return }
         switch refresh {
         case .token(let token):
             sendEnvelope(["type": "reauth", "ws_token": token], counter: .control)

@@ -142,14 +142,15 @@ final class APIClientCSRFTests: XCTestCase {
 
     func testIntegrationFullRequestPathCarriesCSRFHeaderForMutation() async throws {
         let apiBase = "https://api.example.com/api"
-        setCSRFCookie(
-            value: "wire-token-xyz",
-            on: URL(string: "\(apiBase)/devices")!
-        )
-
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockURLProtocol.self]
         let session = URLSession(configuration: configuration)
+        /// The token is read from the jar the request itself uses.
+        setCSRFCookie(
+            value: "wire-token-xyz",
+            on: URL(string: "\(apiBase)/devices")!,
+            in: session.configuration.httpCookieStorage
+        )
         let client = APIClient(
             session: session,
             authService: FakeAuthService(nextToken: "fresh-token"),
@@ -210,7 +211,7 @@ final class APIClientCSRFTests: XCTestCase {
         )
     }
 
-    private func setCSRFCookie(value: String, on url: URL) {
+    private func setCSRFCookie(value: String, on url: URL, in storage: HTTPCookieStorage? = .shared) {
         let host = url.host ?? "localhost"
         let cookie = HTTPCookie(properties: [
             .domain: host,
@@ -219,7 +220,7 @@ final class APIClientCSRFTests: XCTestCase {
             .value: value,
             .secure: "TRUE"
         ])!
-        HTTPCookieStorage.shared.setCookie(cookie)
+        storage?.setCookie(cookie)
     }
 
     private func clearCookies(for url: URL) {

@@ -71,13 +71,29 @@ final class APIClient: Sendable, APIClientProtocol {
     /// off and the backend returns its native 403, which surfaces the
     /// missing-CSRF condition rather than masking it with a synthetic
     /// header.
-    static func attachCSRFHeader(to request: inout URLRequest, method: String) {
-        guard !Self.isSafeMethod(method) else { return }
-        guard let url = request.url else { return }
-        let cookies = HTTPCookieStorage.shared.cookies(for: url) ?? []
-        guard let csrf = cookies.first(where: { $0.name == AppConfig.CookieName.csrfToken }) else { return }
-        guard !csrf.value.isEmpty else { return }
-        request.setValue(csrf.value, forHTTPHeaderField: AppConfig.HTTPHeader.xCSRFToken)
+    static func attachCSRFHeader(
+        to request: inout URLRequest,
+        method: String,
+        cookieStorage: HTTPCookieStorage? = .shared
+    ) {
+        guard let url = request.url,
+              let token = csrfToken(for: url, method: method, cookieStorage: cookieStorage) else {
+            return
+        }
+        request.setValue(token, forHTTPHeaderField: AppConfig.HTTPHeader.xCSRFToken)
+    }
+
+    /// The CSRF token a request with ``method`` to ``url`` must carry,
+    /// read from ``cookieStorage``, the jar the request itself uses; or
+    /// `nil` for a safe method or when no token cookie is stored.
+    static func csrfToken(for url: URL, method: String, cookieStorage: HTTPCookieStorage?) -> String? {
+        guard !Self.isSafeMethod(method) else { return nil }
+        let cookies = cookieStorage?.cookies(for: url) ?? []
+        guard let csrf = cookies.first(where: { $0.name == AppConfig.CookieName.csrfToken }),
+              !csrf.value.isEmpty else {
+            return nil
+        }
+        return csrf.value
     }
 
     private static func isSafeMethod(_ method: String) -> Bool {
@@ -102,17 +118,39 @@ final class APIClient: Sendable, APIClientProtocol {
         endpoint: String,
         method: String,
         body: Encodable?,
-        isRetry: Bool = false
+        replayOf pin: SessionPin? = nil
     ) async throws -> (data: Data, statusCode: Int) {
-        guard let url = URL(string: "\(apiBaseURLProvider())\(endpoint)") else {
+        /// The session is pinned before anything is built: one auth
+        /// call returns the pin together with the URL and CSRF token, so
+        /// no session change can slip in between them. A replay carries
+        /// the original request's pin and is built only while that pin
+        /// is still current. Cookies stay with URLSession's automatic
+        /// handling, from the same jar the CSRF token is read from.
+        let target = RequestTarget(
+            endpoint: endpoint,
+            method: method,
+            cookieStorage: session.configuration.httpCookieStorage,
+            clientBaseURL: apiBaseURLProvider
+        )
+        let context: RequestContext
+        if let pin {
+            guard let replay = await authService.replayContext(for: target, ifCurrent: pin) else {
+                throw CancellationError()
+            }
+            context = replay
+        } else {
+            context = await authService.requestContext(for: target)
+        }
+        guard let url = context.url else {
             throw APIError.invalidURL
         }
 
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue(AppConfig.ContentType.json, forHTTPHeaderField: AppConfig.HTTPHeader.contentType)
-
-        Self.attachCSRFHeader(to: &request, method: method)
+        if let csrfToken = context.csrfToken {
+            request.setValue(csrfToken, forHTTPHeaderField: AppConfig.HTTPHeader.xCSRFToken)
+        }
 
         if let body = body {
             let encoder = JSONEncoder()
@@ -131,26 +169,40 @@ final class APIClient: Sendable, APIClientProtocol {
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.invalidResponse
         }
+        /// A replay's answer counts only if its session is still the
+        /// one it was sent for; otherwise it is dropped like any other
+        /// superseded work.
+        if pin != nil, !(await authService.isSessionCurrent(context.pin)) {
+            throw CancellationError()
+        }
 
         /// 401 retry path: refresh ws_token exactly once, then replay.
         /// Second 401 → force logout so the UI routes to LoginView via
         /// SnapperApp's isAuthenticated observer. A refresh refused by
         /// ``SameOriginRedirectPolicy``, or superseded by a session change,
         /// fails the call and keeps the session.
+        ///
+        /// Recovery acts only for the session pinned before the request
+        /// was built: the refresh is pinned to it, the replay carries it
+        /// and runs only while it is still current, and a logout is a
+        /// no-op once it has been replaced or the caller was cancelled,
+        /// so a stale 401 never touches the session that took over.
         if httpResponse.statusCode == 401 {
-            if isRetry {
-                await authService.logout()
+            if pin != nil {
+                try Task.checkCancellation()
+                await authService.logoutIfCurrent(context.pin)
                 throw APIError.httpError(401)
             }
-            switch await authService.refreshWsToken() {
+            switch await authService.refreshWsToken(pinnedTo: context.pin) {
             case .token:
-                return try await self.transport(endpoint: endpoint, method: method, body: body, isRetry: true)
+                return try await self.transport(endpoint: endpoint, method: method, body: body, replayOf: context.pin)
             case .redirectRefused:
                 throw RedirectRefused()
             case .superseded:
                 throw CancellationError()
             case .failed:
-                await authService.logout()
+                try Task.checkCancellation()
+                await authService.logoutIfCurrent(context.pin)
                 throw APIError.httpError(401)
             }
         }
