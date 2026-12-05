@@ -501,11 +501,21 @@ class AuthService: ObservableObject {
     }
 
     /// Single-flight session rotation behind ``refresh(payload:)``.
-    /// Work that belongs to a torn-down session reports ``.rejected``,
-    /// matching what callers did before with a `nil` refresh.
+    ///
+    /// Work that lost the session to a logout, login or backend change
+    /// reports ``RefreshAttempt/superseded``: the refresh generation or
+    /// session epoch moved, a logout is running, or the task was
+    /// cancelled. That holds whether the request succeeded, failed in
+    /// transport or got an HTTP error, and for callers that shared
+    /// another caller's refresh. Such a result never logs out, because
+    /// the session that replaced this one may already be signed in.
+    /// ``RefreshAttempt/rejected`` stays for a backend refusal while the
+    /// request still owned the session, for no signed-in user, and for
+    /// a wallet hint the backend already rejected.
     private func rotate(payload: RefreshTokenPayload?) async -> RefreshAttempt {
         let generation = refreshGeneration
-        guard !isLoggingOut, currentUser != nil else { return .rejected }
+        guard !isLoggingOut else { return .superseded }
+        guard currentUser != nil else { return .rejected }
 
         /// Payload callers that need a different wallet scope wait for
         /// every already-running rotation before taking ownership of
@@ -516,16 +526,17 @@ class AuthService: ObservableObject {
         while let existing = refreshTask {
             let fresh = await existing.value
             guard refreshGeneration == generation, !isLoggingOut else {
-                return .rejected
+                return .superseded
             }
             if refreshResult(fresh.data, satisfies: payload) {
                 return fresh
             }
         }
 
-        guard refreshGeneration == generation,
-              !isLoggingOut,
-              currentUser != nil else {
+        guard refreshGeneration == generation, !isLoggingOut else {
+            return .superseded
+        }
+        guard currentUser != nil else {
             return .rejected
         }
 
@@ -554,8 +565,10 @@ class AuthService: ObservableObject {
             }
             guard !Task.isCancelled,
                   self.refreshGeneration == generation,
-                  !self.isLoggingOut,
-                  self.currentUser != nil else {
+                  !self.isLoggingOut else {
+                return .superseded
+            }
+            guard self.currentUser != nil else {
                 return .rejected
             }
             let epoch = self.sessionEpoch
@@ -567,14 +580,15 @@ class AuthService: ObservableObject {
                     && !self.isLoggingOut
             }
             let attempt = await self.performRefresh(payload: payload, pin: pin)
-            /// Bail out before the slot write if logout cancelled
-            /// the task while the refresh was in flight — applying
-            /// a freshly-minted token to a torn-down session would
-            /// bind the next login to the prior session's
-            /// backend-side state for that token's lifetime.
-            if Task.isCancelled ||
-                self.refreshGeneration != generation ||
-                self.isLoggingOut {
+            /// Bail out before the slot write if a logout, login or
+            /// backend change took over the session while the refresh
+            /// was in flight — applying a freshly-minted token to a
+            /// torn-down session would bind the next login to the prior
+            /// session's backend-side state for that token's lifetime.
+            /// The same pin decides every outcome, so a transport or
+            /// HTTP error from the old request is ``superseded`` too and
+            /// never logs out the session that replaced it.
+            guard pin.stillOwnsSession() else {
                 return .superseded
             }
             if let freshToken = attempt.data {
@@ -583,9 +597,7 @@ class AuthService: ObservableObject {
                 await DeviceRegistrationService.shared().updatePermission(
                     canRegister: self.hasPermission(.manageSelfAccount)
                 )
-                guard !Task.isCancelled,
-                      self.refreshGeneration == generation,
-                      !self.isLoggingOut else {
+                guard pin.stillOwnsSession() else {
                     return .superseded
                 }
             }
@@ -732,7 +744,7 @@ extension AuthService {
         _ rejectedWalletId: String,
         pin: RefreshPin
     ) async -> RefreshAttempt {
-        guard !Task.isCancelled, !isLoggingOut else { return .rejected }
+        guard !Task.isCancelled, !isLoggingOut else { return .superseded }
         logger.warning("Refresh rejected an invisible wallet hint; clearing the selection and retrying without a hint")
         let appState = appStateProvider()
         if appState.selectedWalletPublicId == rejectedWalletId {
@@ -792,9 +804,9 @@ struct RefreshPin {
 }
 
 /// Result of one ``/auth/refresh`` attempt. ``rejected`` means the
-/// backend refused the session (or the attempt belongs to a session
-/// that has since ended); ``unavailable`` is a transient failure such
-/// as no network, a timeout or a server error.
+/// backend refused the session while the attempt still owned it, or
+/// there is no signed-in user; ``unavailable`` is a transient failure
+/// such as no network, a timeout or a server error.
 enum RefreshAttempt: Sendable {
     case refreshed(RefreshData)
     case rejected
@@ -802,9 +814,10 @@ enum RefreshAttempt: Sendable {
     /// ``SameOriginRedirectPolicy`` refused the response. Transient for
     /// every caller; see ``WsTokenRefresh/redirectRefused``.
     case redirectRefused
-    /// The refresh completed, but a login, logout or backend change took
-    /// over the session meanwhile, so its result and cookies were
-    /// dropped. Not a rejection: callers must not log out because of it.
+    /// A login, logout or backend change took over the session while the
+    /// refresh ran, so its result and cookies were dropped, whether it
+    /// succeeded or failed. Not a rejection: callers must not log out
+    /// because of it.
     case superseded
 
     var data: RefreshData? {

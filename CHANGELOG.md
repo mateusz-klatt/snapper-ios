@@ -6,6 +6,14 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Signing out and back in while a session refresh was still running no longer
+  signs the new session out again when that old refresh finishes, whether it
+  succeeded or failed (#256).
+- Switching the backend while a session refresh was running no longer signs the
+  user out when the old backend's refresh fails with a network error (#256).
+
 ## [4.0.1] — 2026-12-05
 
 ### Fixed
