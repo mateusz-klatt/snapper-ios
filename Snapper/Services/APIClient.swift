@@ -126,6 +126,7 @@ final class APIClient: Sendable, APIClientProtocol {
             request.httpBody = try encoder.encode(body)
         }
 
+        let pin = await authService.sessionPin()
         let (data, response) = try await session.sameOriginData(for: request)
 
         guard let httpResponse = response as? HTTPURLResponse else {
@@ -137,20 +138,29 @@ final class APIClient: Sendable, APIClientProtocol {
         /// SnapperApp's isAuthenticated observer. A refresh refused by
         /// ``SameOriginRedirectPolicy``, or superseded by a session change,
         /// fails the call and keeps the session.
+        ///
+        /// Recovery acts only for the session pinned before the request
+        /// was sent: the refresh is pinned to it, the replay runs only
+        /// while it is still current, and a logout is a no-op once it
+        /// has been replaced, so a stale 401 never touches the session
+        /// that took over.
         if httpResponse.statusCode == 401 {
             if isRetry {
-                await authService.logout()
+                await authService.logoutIfCurrent(pin)
                 throw APIError.httpError(401)
             }
-            switch await authService.refreshWsToken() {
+            switch await authService.refreshWsToken(pinnedTo: pin) {
             case .token:
+                guard !Task.isCancelled, await authService.isSessionCurrent(pin) else {
+                    throw CancellationError()
+                }
                 return try await self.transport(endpoint: endpoint, method: method, body: body, isRetry: true)
             case .redirectRefused:
                 throw RedirectRefused()
             case .superseded:
                 throw CancellationError()
             case .failed:
-                await authService.logout()
+                await authService.logoutIfCurrent(pin)
                 throw APIError.httpError(401)
             }
         }

@@ -2,14 +2,16 @@ import XCTest
 @testable import Snapper
 
 /// A refresh that loses the session to a logout, re-login or backend
-/// change reports ``RefreshAttempt/superseded`` and never logs out the
-/// session that replaced it (issue #256). A refusal of the session by
-/// the backend while the refresh still owns it keeps logging out.
+/// change reports ``RefreshAttempt/superseded`` and never refreshes,
+/// replays against or logs out the session that replaced it (issue
+/// #256). A refusal of the session by the backend while the refresh
+/// still owns it keeps logging out.
 ///
-/// Refresh requests are held by ``HeldAuthURLProtocol`` until the test
-/// releases them, and the service records when callers enter
-/// ``AuthService/refreshWsToken()``, so every interleaving is driven
-/// explicitly instead of by timing.
+/// Refresh requests go through ``HoldingAuthTransport``, which holds
+/// them until the test releases them and ignores cancellation, so a
+/// late reply really reaches the app after a logout or re-login. The
+/// service records when callers enter a refresh, so every interleaving
+/// is driven explicitly instead of by timing.
 @MainActor
 final class AuthServiceSupersededRefreshTests: XCTestCase {
 
@@ -19,13 +21,12 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
     private var session: URLSession!
     private var cookieStorage: HTTPCookieStorage!
     private var appState: AppState!
-    private var heldRequests: HeldRequestQueue!
-    private var requestLog: AuthRequestLog!
+    private var transport: HoldingAuthTransport!
 
     override func setUp() {
         super.setUp()
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [HeldAuthURLProtocol.self]
+        configuration.protocolClasses = [AuthStubURLProtocol.self]
         session = URLSession(configuration: configuration)
         cookieStorage = session.configuration.httpCookieStorage
         cookieStorage.setCookie(Self.refreshCookie(value: "old-session-cookie", domain: "backend.example"))
@@ -39,48 +40,35 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
         )
         appState.locale = .us
 
-        heldRequests = HeldRequestQueue()
-        requestLog = AuthRequestLog()
-        HeldAuthURLProtocol.heldRequests = heldRequests
-        let log = requestLog!
-        HeldAuthURLProtocol.handler = { request in
+        transport = HoldingAuthTransport(session: session)
+        AuthStubURLProtocol.handler = { request in
             let path = request.url?.path() ?? ""
-            log.record(path)
-            if path.hasSuffix(AppConfig.Endpoints.refresh) {
-                return .hold
-            }
             if path.hasSuffix(AppConfig.Endpoints.logout) {
-                return .respond(Self.response(for: request, statusCode: 204), nil)
+                return (Self.response(for: request, statusCode: 204), nil)
             }
             if path.hasSuffix(AppConfig.Endpoints.login) {
-                let (response, body) = Self.authSuccess(for: request, username: "bob", setCookie: "new-session-cookie")
-                return .respond(response, body)
+                return Self.authSuccess(for: request, username: "bob", setCookie: "new-session-cookie")
             }
-            return .respond(Self.response(for: request, statusCode: 401), Data(#"{"detail":"expired"}"#.utf8))
+            return (Self.response(for: request, statusCode: 401), Data(#"{"detail":"expired"}"#.utf8))
         }
     }
 
     override func tearDown() {
-        HeldAuthURLProtocol.handler = nil
-        HeldAuthURLProtocol.heldRequests = nil
+        AuthStubURLProtocol.handler = nil
         session = nil
         cookieStorage = nil
         appState = nil
-        heldRequests = nil
-        requestLog = nil
+        transport = nil
         super.tearDown()
     }
 
     /// (a) A refresh is in flight for two REST calls, the user signs
     /// out and back in, and only then does the old refresh succeed. No
     /// caller logs out the new session, its cookies survive, and the
-    /// old refresh's rotated cookie is never stored.
+    /// old refresh's rotated cookie and token are never applied.
     func testSuccessfulRefreshSpanningLogoutAndReloginDoesNotLogOutNewSession() async {
-        let (response, body) = Self.authSuccess(
-            for: URLRequest(url: Self.url(Self.backendBaseURL, AppConfig.Endpoints.refresh)),
-            username: "alice",
-            setCookie: "rotated-cookie"
-        )
+        let url = Self.url(Self.backendBaseURL, AppConfig.Endpoints.refresh)
+        let (response, body) = Self.authSuccess(for: URLRequest(url: url), username: "alice", setCookie: "rotated-cookie")
         await assertRefreshSpanningLogoutAndReloginKeepsNewSession(finalReply: .respond(response, body))
     }
 
@@ -100,7 +88,7 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
         let client = APIClient(session: session, authService: service, apiBaseURLProvider: { Self.backendBaseURL })
 
         let owner = Task { @MainActor in await Self.outcome { try await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL") } }
-        let oldRefresh = await heldRequests.next()
+        let oldRefresh = await transport.heldRequests.next()
         let waiter = Task { @MainActor in await Self.outcome { try await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "MSFT") } }
         await service.refreshEntries.wait(for: 2)
 
@@ -119,7 +107,7 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
         XCTAssertEqual(service.currentUser?.username, "bob", file: file, line: line)
         XCTAssertNil(service.getWsToken(), "The old refresh's token must not be applied.", file: file, line: line)
         XCTAssertEqual(refreshCookieValues(), ["new-session-cookie"], file: file, line: line)
-        XCTAssertEqual(requestLog.count(ofSuffix: AppConfig.Endpoints.refresh), 1, file: file, line: line)
+        XCTAssertEqual(transport.log.count(ofSuffix: AppConfig.Endpoints.refresh), 1, file: file, line: line)
     }
 
     /// (c) The user switches the backend while a REST 401 recovery
@@ -127,26 +115,70 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
     /// transport. The call fails without logging out, and the new
     /// backend's cookies stay intact.
     func testTransportErrorFromOldBackendRefreshDuringBackendSwitchDoesNotLogOut() async {
+        await assertOldBackendRefreshKeepsSession(finalReply: .fail(URLError(.timedOut)))
+    }
+
+    /// (c) As above, but the old backend refuses the refresh with a
+    /// 401 after the switch: a stale HTTP refusal is superseded too.
+    func testStaleHTTPRefusalFromOldBackendDuringBackendSwitchDoesNotLogOut() async {
+        let url = Self.url(Self.backendBaseURL, AppConfig.Endpoints.refresh)
+        let refusal = Self.response(for: URLRequest(url: url), statusCode: 401)
+        await assertOldBackendRefreshKeepsSession(finalReply: .respond(refusal, Data(#"{"detail":"revoked"}"#.utf8)))
+    }
+
+    private func assertOldBackendRefreshKeepsSession(
+        finalReply: HeldAuthReply,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
         let backend = SupersededBackendBox(Self.backendBaseURL)
         let service = makeService(baseURL: { backend.value })
         let client = APIClient(session: session, authService: service, apiBaseURLProvider: { backend.value })
 
         let call = Task { @MainActor in await Self.outcome { try await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL") } }
-        let oldRefresh = await heldRequests.next()
-        backend.value = Self.otherBaseURL
-        service.invalidatePendingRestore()
-        cookieStorage.setCookie(Self.refreshCookie(value: "new-backend-cookie", domain: "other.example"))
-        oldRefresh.release(.fail(URLError(.timedOut)))
+        let oldRefresh = await transport.heldRequests.next()
+        switchBackend(backend, service: service)
+        oldRefresh.release(finalReply)
 
         let error = await call.value
 
+        XCTAssertTrue(error is CancellationError, "Unexpected error: \(String(describing: error))", file: file, line: line)
+        XCTAssertEqual(service.logoutCalls, 0, file: file, line: line)
+        XCTAssertTrue(service.isAuthenticated, file: file, line: line)
+        XCTAssertEqual(service.currentUser?.username, "alice", file: file, line: line)
+        XCTAssertEqual(newBackendCookieValues(), ["new-backend-cookie"], file: file, line: line)
+        XCTAssertEqual(refreshCookieValues().sorted(), ["new-backend-cookie", "old-session-cookie"], file: file, line: line)
+    }
+
+    /// A REST request sent to the old backend gets its 401 only after
+    /// the backend switch. Its recovery belongs to the old session: no
+    /// refresh is sent to the new backend and nobody logs out.
+    func testStaleUnauthorizedResponseAfterBackendSwitchDoesNotRefreshOrLogOut() async {
+        let backend = SupersededBackendBox(Self.backendBaseURL)
+        let service = makeService(baseURL: { backend.value })
+        let client = APIClient(session: session, authService: service, apiBaseURLProvider: { backend.value })
+        transport.setHeldRefreshLimit(0)
+        let storage = cookieStorage!
+        AuthStubURLProtocol.handler = { request in
+            if request.url?.path().hasSuffix(AppConfig.Endpoints.refresh) == false {
+                DispatchQueue.main.sync {
+                    MainActor.assumeIsolated {
+                        backend.value = Self.otherBaseURL
+                        service.invalidatePendingRestore()
+                        storage.setCookie(Self.refreshCookie(value: "new-backend-cookie", domain: "other.example"))
+                    }
+                }
+            }
+            return (Self.response(for: request, statusCode: 401), Data(#"{"detail":"expired"}"#.utf8))
+        }
+
+        let error = await Self.outcome { try await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL") }
+
         XCTAssertTrue(error is CancellationError, "Unexpected error: \(String(describing: error))")
+        XCTAssertEqual(transport.log.count(ofSuffix: AppConfig.Endpoints.refresh), 0)
         XCTAssertEqual(service.logoutCalls, 0)
         XCTAssertTrue(service.isAuthenticated)
-        XCTAssertEqual(service.currentUser?.username, "alice")
-        let newBackendCookies = cookieStorage.cookies(for: Self.url(Self.otherBaseURL, AppConfig.Endpoints.refresh)) ?? []
-        XCTAssertEqual(newBackendCookies.map(\.value), ["new-backend-cookie"])
-        XCTAssertEqual(refreshCookieValues().sorted(), ["new-backend-cookie", "old-session-cookie"])
+        XCTAssertEqual(newBackendCookieValues(), ["new-backend-cookie"])
     }
 
     /// (d) A caller that shares another caller's refresh gets
@@ -156,7 +188,7 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
         let service = makeService(baseURL: { Self.backendBaseURL })
 
         let owner = Task.immediate { @MainActor in await service.refreshWsToken() }
-        let oldRefresh = await heldRequests.next()
+        let oldRefresh = await transport.heldRequests.next()
         let waiter = Task.immediate { @MainActor in await service.refreshWsToken() }
         XCTAssertEqual(service.refreshEntries.count, 2)
 
@@ -167,7 +199,7 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
         let waiterOutcome = await waiter.value
         XCTAssertEqual(ownerOutcome, .superseded)
         XCTAssertEqual(waiterOutcome, .superseded)
-        XCTAssertEqual(requestLog.count(ofSuffix: AppConfig.Endpoints.refresh), 1)
+        XCTAssertEqual(transport.log.count(ofSuffix: AppConfig.Endpoints.refresh), 1)
     }
 
     /// (d) A backend switch supersedes a shared refresh through the
@@ -179,16 +211,127 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
         let service = makeService(baseURL: { backend.value })
 
         let owner = Task.immediate { @MainActor in await service.refreshWsToken() }
-        let oldRefresh = await heldRequests.next()
+        let oldRefresh = await transport.heldRequests.next()
         let waiter = Task.immediate { @MainActor in await service.refreshWsToken() }
-        backend.value = Self.otherBaseURL
-        service.invalidatePendingRestore()
+        switchBackend(backend, service: service)
         oldRefresh.release(.fail(URLError(.timedOut)))
 
         let ownerOutcome = await owner.value
         let waiterOutcome = await waiter.value
         XCTAssertEqual(ownerOutcome, .superseded)
         XCTAssertEqual(waiterOutcome, .superseded)
+        XCTAssertTrue(service.isAuthenticated)
+    }
+
+    /// A wallet selection waiting on a refresh that a backend switch
+    /// superseded must not start a new refresh with its wallet hint
+    /// against the new backend, nor change the new session's scope.
+    func testWalletHintWaiterDuringBackendSwitchSendsNoNewRefresh() async {
+        let backend = SupersededBackendBox(Self.backendBaseURL)
+        let service = makeService(baseURL: { backend.value })
+        transport.setHeldRefreshLimit(1)
+        AuthStubURLProtocol.handler = { request in
+            Self.authSuccess(for: request, username: "alice", setCookie: "wallet-cookie", activeWallet: "w-old-hint")
+        }
+
+        let owner = Task.immediate { @MainActor in await service.refreshWsToken() }
+        let oldRefresh = await transport.heldRequests.next()
+        let walletWaiter = Task.immediate { @MainActor in await service.selectActiveWallet("w-old-hint") }
+        switchBackend(backend, service: service)
+        oldRefresh.release(.fail(URLError(.timedOut)))
+
+        let ownerOutcome = await owner.value
+        let selected = await walletWaiter.value
+        XCTAssertEqual(ownerOutcome, .superseded)
+        XCTAssertFalse(selected)
+        XCTAssertEqual(transport.log.count(ofSuffix: AppConfig.Endpoints.refresh), 1, "No refresh may carry the old hint.")
+        XCTAssertNil(service.currentUser?.activeWalletPublicId)
+        XCTAssertEqual(newBackendCookieValues(), ["new-backend-cookie"])
+    }
+
+    /// A wallet selection that starts after a backend switch can still
+    /// find the old backend's refresh in the slot. When that refresh is
+    /// superseded, the selection ends there instead of following it
+    /// with a refresh of its own.
+    func testWalletSelectionJoiningSupersededRefreshSendsNoNewRefresh() async {
+        let backend = SupersededBackendBox(Self.backendBaseURL)
+        let service = makeService(baseURL: { backend.value })
+        transport.setHeldRefreshLimit(1)
+        AuthStubURLProtocol.handler = { request in
+            Self.authSuccess(for: request, username: "alice", setCookie: "wallet-cookie", activeWallet: "w-new")
+        }
+
+        let owner = Task.immediate { @MainActor in await service.refreshWsToken() }
+        let oldRefresh = await transport.heldRequests.next()
+        switchBackend(backend, service: service)
+        let walletWaiter = Task.immediate { @MainActor in await service.selectActiveWallet("w-new") }
+        oldRefresh.release(.fail(URLError(.timedOut)))
+
+        let ownerOutcome = await owner.value
+        let selected = await walletWaiter.value
+        XCTAssertEqual(ownerOutcome, .superseded)
+        XCTAssertFalse(selected)
+        XCTAssertEqual(transport.log.count(ofSuffix: AppConfig.Endpoints.refresh), 1)
+    }
+
+    /// The backend changes after a refresh task is created but before
+    /// it starts. The task belongs to the old session, so it sends
+    /// nothing, to either backend.
+    func testRefreshQueuedBeforeBackendSwitchSendsNothing() async {
+        let backend = SupersededBackendBox(Self.backendBaseURL)
+        let service = makeService(baseURL: { backend.value })
+        transport.setHeldRefreshLimit(0)
+
+        let owner = Task.immediate { @MainActor in await service.refreshWsToken() }
+        switchBackend(backend, service: service)
+
+        let outcome = await owner.value
+        XCTAssertEqual(outcome, .superseded)
+        XCTAssertEqual(transport.log.count(ofSuffix: AppConfig.Endpoints.refresh), 0)
+    }
+
+    /// A REST caller that is cancelled while it waits for a shared
+    /// refresh that then fails in transport neither logs out nor
+    /// cancels the shared request; the wallet selection that owns it
+    /// still gets its own result.
+    func testCancelledRESTWaiterDoesNotLogOutOnTransportFailure() async {
+        let service = makeService(baseURL: { Self.backendBaseURL })
+        let client = APIClient(session: session, authService: service, apiBaseURLProvider: { Self.backendBaseURL })
+
+        let walletOwner = Task.immediate { @MainActor in await service.selectActiveWallet("w-1") }
+        let refresh = await transport.heldRequests.next()
+        let restWaiter = Task { @MainActor in await Self.outcome { try await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL") } }
+        await service.refreshEntries.wait(for: 1)
+        restWaiter.cancel()
+        refresh.release(.fail(URLError(.networkConnectionLost)))
+
+        let selected = await walletOwner.value
+        let restError = await restWaiter.value
+        XCTAssertFalse(selected, "The wallet owner gets its own result.")
+        XCTAssertTrue(restError is CancellationError, "Unexpected error: \(String(describing: restError))")
+        XCTAssertEqual(service.logoutCalls, 0)
+        XCTAssertTrue(service.isAuthenticated)
+        XCTAssertEqual(transport.log.count(ofSuffix: AppConfig.Endpoints.refresh), 1)
+    }
+
+    /// A REST caller that owns the refresh request and is cancelled
+    /// does not log out when the request then fails; the caller that
+    /// shares the request still gets the failure.
+    func testCancelledRESTOwnerDoesNotLogOutAndWaiterGetsResult() async {
+        let service = makeService(baseURL: { Self.backendBaseURL })
+        let client = APIClient(session: session, authService: service, apiBaseURLProvider: { Self.backendBaseURL })
+
+        let restOwner = Task { @MainActor in await Self.outcome { try await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL") } }
+        let refresh = await transport.heldRequests.next()
+        let waiter = Task.immediate { @MainActor in await service.refreshWsToken() }
+        restOwner.cancel()
+        refresh.release(.fail(URLError(.networkConnectionLost)))
+
+        let restError = await restOwner.value
+        let waiterOutcome = await waiter.value
+        XCTAssertTrue(restError is CancellationError, "Unexpected error: \(String(describing: restError))")
+        XCTAssertEqual(waiterOutcome, .failed)
+        XCTAssertEqual(service.logoutCalls, 0)
         XCTAssertTrue(service.isAuthenticated)
     }
 
@@ -202,16 +345,13 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
 
         let outcome = await owner.value
         XCTAssertEqual(outcome, .superseded)
-        XCTAssertEqual(requestLog.count(ofSuffix: AppConfig.Endpoints.refresh), 0)
+        XCTAssertEqual(transport.log.count(ofSuffix: AppConfig.Endpoints.refresh), 0)
     }
 
     /// A refresh that starts while a logout is running belongs to the
     /// session being torn down, so it is superseded, not rejected.
     func testRefreshDuringLogoutGetsSuperseded() async {
         let service = makeService(baseURL: { Self.backendBaseURL })
-        HeldAuthURLProtocol.handler = { request in
-            .respond(Self.response(for: request, statusCode: 204), nil)
-        }
 
         let logout = Task.immediate { @MainActor in await service.logout() }
         let outcome = await service.refreshWsToken()
@@ -221,22 +361,18 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
     }
 
     /// (e) The backend refusing the refresh while it still owns the
-    /// session ends the session, as before.
+    /// session ends the session, as before, after exactly one refresh.
     func testGenuineRefreshRejectionWhileOwnedStillLogsOut() async {
         let service = makeService(baseURL: { Self.backendBaseURL })
         let client = APIClient(session: session, authService: service, apiBaseURLProvider: { Self.backendBaseURL })
-        HeldAuthURLProtocol.handler = { request in
-            if request.url?.path().hasSuffix(AppConfig.Endpoints.logout) == true {
-                return .respond(Self.response(for: request, statusCode: 204), nil)
-            }
-            return .respond(Self.response(for: request, statusCode: 401), Data(#"{"detail":"revoked"}"#.utf8))
-        }
+        transport.setHeldRefreshLimit(0)
 
         let error = await Self.outcome { try await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL") }
 
         guard case APIError.httpError(401)? = error as? APIError else {
             return XCTFail("Unexpected error: \(String(describing: error))")
         }
+        XCTAssertEqual(transport.log.count(ofSuffix: AppConfig.Endpoints.refresh), 1)
         XCTAssertEqual(service.logoutCalls, 1)
         XCTAssertFalse(service.isAuthenticated)
         XCTAssertNil(service.currentUser)
@@ -245,13 +381,30 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
     /// (e) The same refusal reported straight from the service.
     func testGenuineRefreshRejectionWhileOwnedReportsFailed() async {
         let service = makeService(baseURL: { Self.backendBaseURL })
-        HeldAuthURLProtocol.handler = { request in
-            .respond(Self.response(for: request, statusCode: 403), Data(#"{"detail":"revoked"}"#.utf8))
+        transport.setHeldRefreshLimit(0)
+        AuthStubURLProtocol.handler = { request in
+            (Self.response(for: request, statusCode: 403), Data(#"{"detail":"revoked"}"#.utf8))
         }
 
         let outcome = await service.refreshWsToken()
 
         XCTAssertEqual(outcome, .failed)
+        XCTAssertEqual(transport.log.count(ofSuffix: AppConfig.Endpoints.refresh), 1)
+    }
+
+    /// A stale pin is superseded even once its session has been signed
+    /// out, so the caller does not treat it as a rejection.
+    func testStalePinAfterSignOutIsSupersededNotRejected() async {
+        let service = makeService(baseURL: { Self.backendBaseURL })
+        let pin = service.sessionPin()
+        service.invalidatePendingRestore()
+        service.currentUser = nil
+        service.isAuthenticated = false
+
+        let outcome = await service.refreshWsToken(pinnedTo: pin)
+
+        XCTAssertEqual(outcome, .superseded)
+        XCTAssertEqual(transport.log.count(ofSuffix: AppConfig.Endpoints.refresh), 0)
     }
 
     /// No signed-in user is still a rejection.
@@ -263,19 +416,63 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
         let outcome = await service.refreshWsToken()
 
         XCTAssertEqual(outcome, .failed)
-        XCTAssertEqual(requestLog.count(ofSuffix: AppConfig.Endpoints.refresh), 0)
+        XCTAssertEqual(transport.log.count(ofSuffix: AppConfig.Endpoints.refresh), 0)
+    }
+
+    /// A refresh that succeeds while it still owns the session replays
+    /// the request once; the pinned recovery changes nothing there.
+    func testOwnedRefreshSuccessReplaysRequest() async {
+        let service = makeService(baseURL: { Self.backendBaseURL })
+        let client = APIClient(session: session, authService: service, apiBaseURLProvider: { Self.backendBaseURL })
+        transport.setHeldRefreshLimit(0)
+        let calls = AuthRequestLog()
+        AuthStubURLProtocol.handler = { request in
+            let path = request.url?.path() ?? ""
+            if path.hasSuffix(AppConfig.Endpoints.refresh) {
+                return Self.authSuccess(for: request, username: "alice", setCookie: "rotated-cookie")
+            }
+            if path.hasSuffix(AppConfig.Endpoints.logout) {
+                return (Self.response(for: request, statusCode: 204), nil)
+            }
+            calls.record(path)
+            return (Self.response(for: request, statusCode: 401), Data(#"{"detail":"expired"}"#.utf8))
+        }
+
+        let error = await Self.outcome { try await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL") }
+
+        guard case APIError.httpError(401)? = error as? APIError else {
+            return XCTFail("Unexpected error: \(String(describing: error))")
+        }
+        XCTAssertEqual(calls.count(ofSuffix: ""), 2, "The request is replayed exactly once.")
+        XCTAssertEqual(service.logoutCalls, 1, "A second 401 for the current session still logs out.")
     }
 
     private func makeService(baseURL: @escaping @MainActor () -> String) -> ObservedAuthService {
         let state = appState!
-        let service = ObservedAuthService(session: session, apiBaseURLProvider: baseURL, appStateProvider: { state })
+        let transport = transport!
+        let service = ObservedAuthService(
+            session: session,
+            apiBaseURLProvider: baseURL,
+            appStateProvider: { state },
+            authTransport: { request in try await transport.send(request) }
+        )
         service.currentUser = Self.signedInUser()
         service.isAuthenticated = true
         return service
     }
 
+    private func switchBackend(_ backend: SupersededBackendBox, service: AuthService) {
+        backend.value = Self.otherBaseURL
+        service.invalidatePendingRestore()
+        cookieStorage.setCookie(Self.refreshCookie(value: "new-backend-cookie", domain: "other.example"))
+    }
+
     private func refreshCookieValues() -> [String] {
         (cookieStorage.cookies ?? []).filter { $0.name == "refresh_token" }.map(\.value)
+    }
+
+    private func newBackendCookieValues() -> [String] {
+        (cookieStorage.cookies(for: Self.url(Self.otherBaseURL, AppConfig.Endpoints.refresh)) ?? []).map(\.value)
     }
 
     /// Run ``call`` and return the error it threw, or `nil`.
@@ -315,13 +512,27 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
     nonisolated private static func authSuccess(
         for request: URLRequest,
         username: String,
-        setCookie: String
+        setCookie: String,
+        activeWallet: String? = nil
     ) -> (HTTPURLResponse, Data?) {
         let headers = [
             AppConfig.HTTPHeader.contentType: AppConfig.ContentType.json,
             "Set-Cookie": "refresh_token=\(setCookie); Path=/; Max-Age=604800; HttpOnly"
         ]
         let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: headers)!
+        var user: [String: Any] = [
+            "sequence_id": 1,
+            "public_id": "01961234-5678-7000-8000-000000002562",
+            "timestamp": "2026-12-05T10:00:00Z",
+            "session_id": "session-256",
+            "username": username,
+            "role": "viewer",
+            "is_active": true,
+            "created_at": "2025-01-01T00:00:00Z"
+        ]
+        if let activeWallet {
+            user["active_wallet_public_id"] = activeWallet
+        }
         let json: [String: Any] = [
             "sequence_id": 1,
             "public_id": "01961234-5678-7000-8000-000000002560",
@@ -337,16 +548,7 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
                 "ws_token": "ws-\(username)",
                 "ws_token_exp": ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: 900)),
                 "csrf_token": "csrf",
-                "user": [
-                    "sequence_id": 1,
-                    "public_id": "01961234-5678-7000-8000-000000002562",
-                    "timestamp": "2026-12-05T10:00:00Z",
-                    "session_id": "session-256",
-                    "username": username,
-                    "role": "viewer",
-                    "is_active": true,
-                    "created_at": "2025-01-01T00:00:00Z"
-                ]
+                "user": user
             ]
         ]
         return (response, try? JSONSerialization.data(withJSONObject: json))
@@ -375,8 +577,89 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
     }
 }
 
+/// ``APIClient``'s 401 recovery acts only for the session pinned
+/// before the request was sent.
+@MainActor
+final class APIClientPinnedRecoveryTests: XCTestCase {
+
+    private var session: URLSession!
+    private var restCalls: AuthRequestLog!
+
+    override func setUp() {
+        super.setUp()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [AuthStubURLProtocol.self]
+        session = URLSession(configuration: configuration)
+        restCalls = AuthRequestLog()
+        let calls = restCalls!
+        AuthStubURLProtocol.handler = { request in
+            calls.record(request.url?.path() ?? "")
+            let response = HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: nil, headerFields: nil)!
+            return (response, Data(#"{"detail":"expired"}"#.utf8))
+        }
+    }
+
+    override func tearDown() {
+        AuthStubURLProtocol.handler = nil
+        session = nil
+        restCalls = nil
+        super.tearDown()
+    }
+
+    /// A refreshed token is not used to replay the request once the
+    /// pinned session has been replaced.
+    func testTokenForReplacedSessionDoesNotReplay() async {
+        let auth = FakeAuthService()
+        await auth.setNextOutcome(.token("fresh"))
+        await auth.setSessionIsCurrent(false)
+        let client = APIClient(session: session, authService: auth, apiBaseURLProvider: { "https://backend.example/api" })
+
+        do {
+            _ = try await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL")
+            XCTFail("A replay for a replaced session must not run")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "Unexpected error: \(error)")
+        }
+        XCTAssertEqual(restCalls.count(ofSuffix: ""), 1, "The request must not be replayed.")
+        let logoutCalls = await auth.logoutCalls
+        XCTAssertEqual(logoutCalls, 0)
+    }
+
+    /// The refresh and the logout of a failed recovery both carry the
+    /// pin taken before the request was sent.
+    func testFailedRecoveryRefreshesAndLogsOutThePinnedSessionOnly() async {
+        let auth = FakeAuthService()
+        await auth.setNextOutcome(.failed)
+        let client = APIClient(session: session, authService: auth, apiBaseURLProvider: { "https://backend.example/api" })
+
+        _ = try? await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL")
+
+        let pin = await auth.currentPin
+        let refreshPins = await auth.refreshPins
+        let logoutPins = await auth.logoutPins
+        let logoutCalls = await auth.logoutCalls
+        XCTAssertEqual(refreshPins, [pin])
+        XCTAssertEqual(logoutPins, [pin])
+        XCTAssertEqual(logoutCalls, 1)
+    }
+
+    /// Once the pinned session has been replaced, a failed recovery
+    /// does not log out.
+    func testFailedRecoveryForReplacedSessionDoesNotLogOut() async {
+        let auth = FakeAuthService()
+        await auth.setNextOutcome(.failed)
+        await auth.setSessionIsCurrent(false)
+        let client = APIClient(session: session, authService: auth, apiBaseURLProvider: { "https://backend.example/api" })
+
+        _ = try? await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL")
+
+        let logoutCalls = await auth.logoutCalls
+        XCTAssertEqual(logoutCalls, 0)
+    }
+}
+
 /// ``AuthService`` that counts logouts and records each caller entering
-/// ``refreshWsToken()``. The record happens before the real call, which
+/// a ws_token refresh. The record happens before the real call, which
 /// then runs on the main actor without suspending until it awaits the
 /// network or a shared refresh, so a test resumed by the record sees the
 /// caller already parked.
@@ -385,9 +668,9 @@ private final class ObservedAuthService: AuthService {
     private(set) var logoutCalls = 0
     let refreshEntries = RefreshEntries()
 
-    override func refreshWsToken() async -> WsTokenRefresh {
+    override func refreshWsToken(pinnedTo pin: SessionPin) async -> WsTokenRefresh {
         refreshEntries.record()
-        return await super.refreshWsToken()
+        return await super.refreshWsToken(pinnedTo: pin)
     }
 
     override func logout() async {
@@ -433,7 +716,7 @@ private final class SupersededBackendBox: @unchecked Sendable {
     }
 }
 
-/// Paths of the requests ``HeldAuthURLProtocol`` saw.
+/// Paths of the requests a stub saw.
 private final class AuthRequestLog: @unchecked Sendable {
     private let lock = NSLock()
     private var paths: [String] = []
@@ -447,32 +730,28 @@ private final class AuthRequestLog: @unchecked Sendable {
     }
 }
 
-/// What ``HeldAuthURLProtocol`` does with one request.
+/// How a held refresh request is answered.
 enum HeldAuthReply: Sendable {
     case respond(HTTPURLResponse, Data?)
     case fail(URLError)
-    /// Keep the request open until the test releases it.
-    case hold
 }
 
-/// A request ``HeldAuthURLProtocol`` keeps open until the test calls
-/// ``release(_:)``.
+/// A refresh request ``HoldingAuthTransport`` keeps open until the test
+/// calls ``release(_:)``.
 final class HeldRequest: @unchecked Sendable {
-    private let release: @Sendable (HeldAuthReply) -> Void
+    private let deliver: @Sendable (HeldAuthReply) -> Void
 
-    init(release: @escaping @Sendable (HeldAuthReply) -> Void) {
-        self.release = release
+    init(deliver: @escaping @Sendable (HeldAuthReply) -> Void) {
+        self.deliver = deliver
     }
 
-    /// Answer the request with ``reply``. A request the loader has
-    /// already cancelled ignores it, as a real connection would.
     func release(_ reply: HeldAuthReply) {
-        release(reply)
+        deliver(reply)
     }
 }
 
-/// Requests ``HeldAuthURLProtocol`` is holding, handed to the test in
-/// arrival order. ``next()`` suspends until one arrives.
+/// Requests being held, handed to the test in arrival order. ``next()``
+/// suspends until one arrives.
 final class HeldRequestQueue: @unchecked Sendable {
     private let lock = NSLock()
     private var held: [HeldRequest] = []
@@ -506,27 +785,63 @@ final class HeldRequestQueue: @unchecked Sendable {
     }
 }
 
-/// URLProtocol stub that answers at once or holds a request until the
-/// test calls ``release(_:)``. A held reply is delivered on the thread
-/// that started loading, in its run loop mode, as the URL loading system
-/// expects of a protocol answering asynchronously.
-final class HeldAuthURLProtocol: URLProtocol {
-    private static let lock = NSLock()
-    private nonisolated(unsafe) static var storedHandler: (@Sendable (URLRequest) -> HeldAuthReply)?
-    private nonisolated(unsafe) static var storedHeldRequests: HeldRequestQueue?
+/// ``AuthService/AuthTransport`` for these tests. Refresh requests, up
+/// to a limit, are held until the test releases them, and the wait
+/// ignores cancellation, so a reply released after a logout still
+/// reaches the app the way a late server answer would. Every other
+/// request, and refreshes past the limit, go to the stubbed session.
+final class HoldingAuthTransport: @unchecked Sendable {
+    let heldRequests = HeldRequestQueue()
+    fileprivate let log = AuthRequestLog()
+    private let session: URLSession
+    private let lock = NSLock()
+    private var heldRefreshLimit = Int.max
 
-    static var handler: (@Sendable (URLRequest) -> HeldAuthReply)? {
+    init(session: URLSession) {
+        self.session = session
+    }
+
+    func setHeldRefreshLimit(_ limit: Int) {
+        lock.withLock { heldRefreshLimit = limit }
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        let path = request.url?.path() ?? ""
+        log.record(path)
+        guard path.hasSuffix(AppConfig.Endpoints.refresh), claimHold() else {
+            return try await session.authData(for: request)
+        }
+        let queue = heldRequests
+        return try await withCheckedThrowingContinuation { continuation in
+            queue.add(HeldRequest { reply in
+                switch reply {
+                case let .respond(response, data):
+                    continuation.resume(returning: (data ?? Data(), response))
+                case let .fail(error):
+                    continuation.resume(throwing: error)
+                }
+            })
+        }
+    }
+
+    private func claimHold() -> Bool {
+        lock.withLock {
+            guard heldRefreshLimit > 0 else { return false }
+            heldRefreshLimit -= 1
+            return true
+        }
+    }
+}
+
+/// URLProtocol stub that answers every request at once.
+final class AuthStubURLProtocol: URLProtocol {
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var storedHandler: (@Sendable (URLRequest) -> (HTTPURLResponse, Data?))?
+
+    static var handler: (@Sendable (URLRequest) -> (HTTPURLResponse, Data?))? {
         get { lock.withLock { storedHandler } }
         set { lock.withLock { storedHandler = newValue } }
     }
-
-    static var heldRequests: HeldRequestQueue? {
-        get { lock.withLock { storedHeldRequests } }
-        set { lock.withLock { storedHeldRequests = newValue } }
-    }
-
-    private var clientThread: Thread?
-    private var runLoopModes: [String] = [RunLoop.Mode.default.rawValue]
 
     override class func canInit(with request: URLRequest) -> Bool {
         true
@@ -537,75 +852,17 @@ final class HeldAuthURLProtocol: URLProtocol {
     }
 
     override func startLoading() {
-        guard let reply = Self.handler?(request) else {
+        guard let handler = Self.handler else {
             client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
             return
         }
-        guard case .hold = reply else {
-            deliver(reply)
-            return
+        let (response, data) = handler(request)
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if let data {
+            client?.urlProtocol(self, didLoad: data)
         }
-        clientThread = Thread.current
-        if let mode = RunLoop.current.currentMode, mode != .default {
-            runLoopModes = [mode.rawValue, RunLoop.Mode.default.rawValue]
-        }
-        guard let queue = Self.heldRequests else {
-            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
-            return
-        }
-        let target = UncheckedProtocolReference(self)
-        queue.add(HeldRequest { reply in target.value.deliverLater(reply) })
-    }
-
-    /// Deliver ``reply`` on the thread that started loading.
-    private func deliverLater(_ reply: HeldAuthReply) {
-        guard let clientThread else { return }
-        perform(
-            #selector(deliverHeldReply(_:)),
-            on: clientThread,
-            with: HeldReplyBox(reply),
-            waitUntilDone: false,
-            modes: runLoopModes
-        )
-    }
-
-    @objc private func deliverHeldReply(_ box: HeldReplyBox) {
-        deliver(box.reply)
-    }
-
-    private func deliver(_ reply: HeldAuthReply) {
-        switch reply {
-        case let .respond(response, data):
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            if let data {
-                client?.urlProtocol(self, didLoad: data)
-            }
-            client?.urlProtocolDidFinishLoading(self)
-        case let .fail(error):
-            client?.urlProtocol(self, didFailWithError: error)
-        case .hold:
-            break
-        }
+        client?.urlProtocolDidFinishLoading(self)
     }
 
     override func stopLoading() {}
-}
-
-/// Carries a ``HeldAuthReply`` through ``perform(_:on:with:waitUntilDone:modes:)``.
-private final class HeldReplyBox: NSObject, @unchecked Sendable {
-    let reply: HeldAuthReply
-
-    init(_ reply: HeldAuthReply) {
-        self.reply = reply
-    }
-}
-
-/// Lets a held request reach its protocol instance from the test. The
-/// instance is only touched again on its own loading thread.
-private final class UncheckedProtocolReference: @unchecked Sendable {
-    let value: HeldAuthURLProtocol
-
-    init(_ value: HeldAuthURLProtocol) {
-        self.value = value
-    }
 }

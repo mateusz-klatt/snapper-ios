@@ -36,4 +36,37 @@ actor FakeAuthService: AuthRefreshing {
     func logout() async {
         logoutCalls += 1
     }
+
+    /// Pin handed out by ``sessionPin()``.
+    var currentPin = SessionPin(epoch: 0, generation: 0, baseURL: "fake")
+    /// When `false`, ``isSessionCurrent(_:)`` and ``logoutIfCurrent(_:)``
+    /// treat every pin as replaced.
+    var sessionIsCurrent = true
+    /// Pins passed to ``refreshWsToken(pinnedTo:)``.
+    var refreshPins: [SessionPin] = []
+    /// Pins passed to ``logoutIfCurrent(_:)``.
+    var logoutPins: [SessionPin] = []
+
+    func setSessionIsCurrent(_ current: Bool) {
+        sessionIsCurrent = current
+    }
+
+    func sessionPin() async -> SessionPin {
+        currentPin
+    }
+
+    func refreshWsToken(pinnedTo pin: SessionPin) async -> WsTokenRefresh {
+        refreshPins.append(pin)
+        return await refreshWsToken()
+    }
+
+    func isSessionCurrent(_ pin: SessionPin) async -> Bool {
+        sessionIsCurrent && pin == currentPin
+    }
+
+    func logoutIfCurrent(_ pin: SessionPin) async {
+        logoutPins.append(pin)
+        guard await isSessionCurrent(pin) else { return }
+        await logout()
+    }
 }

@@ -8,6 +8,30 @@ import Foundation
 protocol AuthRefreshing: AnyObject, Sendable {
     func refreshWsToken() async -> WsTokenRefresh
     func logout() async
+    /// The session as it is now. ``APIClient`` captures it before it
+    /// sends a request, so the request's 401 recovery acts only for that
+    /// session.
+    func sessionPin() async -> SessionPin
+    /// ``refreshWsToken()`` for the session ``pin`` names; a stale pin
+    /// reports ``WsTokenRefresh/superseded`` without a request.
+    func refreshWsToken(pinnedTo pin: SessionPin) async -> WsTokenRefresh
+    /// Whether ``pin`` still names the current session.
+    func isSessionCurrent(_ pin: SessionPin) async -> Bool
+    /// ``logout()``, but only while ``pin`` still names the current
+    /// session; otherwise a no-op.
+    func logoutIfCurrent(_ pin: SessionPin) async
+}
+
+/// Identifies one signed-in session: the session epoch (advanced by
+/// every login, logout and backend change), the refresh generation
+/// (advanced by every teardown) and the backend base URL. Refresh work
+/// and 401 recovery capture it when they start and compare it at every
+/// boundary, so work that outlived its session cannot refresh, replay
+/// against or log out the session that replaced it.
+struct SessionPin: Sendable, Equatable {
+    let epoch: UInt64
+    let generation: UInt64
+    let baseURL: String
 }
 
 /// Outcome of a ws_token refresh as ``APIClient`` and
