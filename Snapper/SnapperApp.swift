@@ -135,8 +135,10 @@ struct RootView: View {
     @Environment(AppState.self) private var appState
     @EnvironmentObject private var authService: AuthService
     /// False until the cold-start ``AuthService/restoreSession()``
-    /// attempt has finished, so a returning user sees a neutral
-    /// placeholder instead of a flash of ``LoginView``.
+    /// attempt has finished or ``SessionRestoreGate/deadline`` has
+    /// passed, so a returning user sees a neutral placeholder instead
+    /// of a flash of ``LoginView``. It never flips back, so a later
+    /// logout always lands on ``LoginView``.
     @State private var sessionRestoreFinished = false
 
     /// True when this process is the host app for the unit-test bundle.
@@ -187,7 +189,9 @@ struct RootView: View {
         }
         .task {
             if !Self.isUnitTestHost {
-                await authService.restoreSession()
+                let authService = authService
+                let restore = Task { await authService.restoreSession() }
+                await SessionRestoreGate.wait(for: restore)
             }
             sessionRestoreFinished = true
         }

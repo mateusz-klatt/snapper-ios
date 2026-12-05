@@ -845,6 +845,95 @@ final class WebSocketManagerTests: XCTestCase {
         XCTAssertEqual(logoutCalls, 1)
     }
 
+    /// Finding 2: a transient token failure on the first handshake (for
+    /// example right after a cold-start restore) drops the socket and
+    /// reconnects; it must not log the user out.
+    func testAuthRequiredTransientTokenFailureReconnectsWithoutLogout() async {
+        let fakeAuth = FakeAuthService()
+        await fakeAuth.setScriptedFetch(.unavailable)
+        let task1 = FakeWebSocketTask()
+        let task2 = FakeWebSocketTask()
+        var scheduledDelay: TimeInterval?
+        var pendingReconnect: DispatchWorkItem?
+        let manager = WebSocketManager(
+            authService: fakeAuth,
+            taskFactory: FakeWebSocketTaskFactory(tasks: [task1, task2]),
+            sleeper: FakeSleeper(),
+            reconnectScheduler: { delay, workItem in
+                scheduledDelay = delay
+                pendingReconnect = workItem
+            }
+        )
+        manager.connect()
+
+        manager.handleRawMessage(frame(["type": "auth_required"]))
+        await drainSendTasks()
+        await drainSendTasks()
+
+        let logoutCalls = await fakeAuth.logoutCalls
+        let handshakeFlags = await fakeAuth.handshakeFlags
+        XCTAssertEqual(logoutCalls, 0, "A transient failure must not end the session.")
+        XCTAssertEqual(handshakeFlags, [true])
+        XCTAssertEqual(manager.connectionState, .disconnected)
+        XCTAssertEqual(task1.cancelCount, 1)
+        XCTAssertNotNil(scheduledDelay, "The socket must schedule a reconnect.")
+
+        await fakeAuth.setScriptedFetch(nil)
+        await fakeAuth.setNextToken("recovered-token")
+        pendingReconnect?.perform()
+        await drainSendTasks()
+        XCTAssertEqual(task2.resumeCount, 1)
+        XCTAssertEqual(manager.connectionState, .connecting)
+    }
+
+    /// A transient failure during reauth keeps the session as well.
+    func testReauthTransientTokenFailureDoesNotLogOut() async {
+        let fakeAuth = FakeAuthService()
+        await fakeAuth.setScriptedFetch(.unavailable)
+        let manager = WebSocketManager(
+            authService: fakeAuth,
+            taskFactory: FakeWebSocketTaskFactory(task: FakeWebSocketTask()),
+            sleeper: FakeSleeper(),
+            reconnectScheduler: { _, _ in }
+        )
+        manager.connect()
+
+        manager.handleRawMessage(frame(["type": "reauth_required"]))
+        await drainSendTasks()
+        await drainSendTasks()
+
+        let logoutCalls = await fakeAuth.logoutCalls
+        let handshakeFlags = await fakeAuth.handshakeFlags
+        XCTAssertEqual(logoutCalls, 0)
+        XCTAssertEqual(handshakeFlags, [false])
+        if case .authFailed = manager.connectionState {
+            XCTFail("a transient failure must not enter .authFailed")
+        }
+    }
+
+    /// A confirmed rejection on the first handshake still logs out.
+    func testAuthRequiredConfirmedRejectionLogsOut() async {
+        let fakeAuth = FakeAuthService()
+        await fakeAuth.setScriptedFetch(.rejected)
+        let manager = WebSocketManager(
+            authService: fakeAuth,
+            taskFactory: FakeWebSocketTaskFactory(task: FakeWebSocketTask()),
+            sleeper: FakeSleeper()
+        )
+        manager.connect()
+
+        manager.handleRawMessage(frame(["type": "auth_required"]))
+        await drainSendTasks()
+        await drainSendTasks()
+
+        let logoutCalls = await fakeAuth.logoutCalls
+        XCTAssertEqual(logoutCalls, 1)
+        guard case .authFailed = manager.connectionState else {
+            XCTFail("expected .authFailed, got \(manager.connectionState)")
+            return
+        }
+    }
+
     /// Direct unit test on `nextReconnectDelay()` — the delay should be
     /// bounded by `[baseInterval * 2^n, baseInterval * 2^n * 1.3]` up to
     /// a 300s cap, with infinite-attempt semantics (no hard attempt

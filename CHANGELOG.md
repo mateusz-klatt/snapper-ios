@@ -11,7 +11,14 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A signed-in session now survives an app restart. On a cold start the app
   sends the persisted refresh cookie to `/api/auth/refresh` and opens on the
   signed-in screens with the same wallet, instead of always showing the login
-  screen. 3.1.0 (30) and earlier had the same problem (#238).
+  screen. 3.1.0 (30) and earlier had the same problem (#238). The launch
+  placeholder waits at most 10 seconds before showing the login screen, and a
+  restore that finishes later still signs the user in. An offline launch keeps
+  the stored session for the next attempt. A restore that is still running when
+  the user signs in or out is discarded together with its cookies.
+- A brief network or server failure while the live connection fetches its token
+  no longer signs the user out; the app reconnects instead. Only a rejected
+  session ends it.
 
 ## [4.0.0] — 2026-12-03
 
