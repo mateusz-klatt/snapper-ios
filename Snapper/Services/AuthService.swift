@@ -44,10 +44,6 @@ class AuthService: ObservableObject {
     /// late restore response cannot overwrite a newer login or revive a
     /// session the user has just signed out of.
     private var sessionEpoch: UInt64 = 0
-    /// The ws_token minted by a cold-start restore, handed once to the
-    /// first WebSocket handshake so it does not rotate the refresh
-    /// cookie a second time right after launch.
-    private var restoredHandshakeToken: (token: String, expiresAt: Date)?
 
     private let appStateProvider: @Sendable @MainActor () -> AppState
 
@@ -77,7 +73,6 @@ class AuthService: ObservableObject {
 
     func login(username: String, password: String) async {
         sessionEpoch &+= 1
-        restoredHandshakeToken = nil
         guard let url = URL(string: "\(apiBaseURLProvider())\(AppConfig.Endpoints.login)") else {
             error = .invalidURL
             return
@@ -196,7 +191,6 @@ class AuthService: ObservableObject {
         isLoggingOut = true
         refreshGeneration &+= 1
         sessionEpoch &+= 1
-        restoredHandshakeToken = nil
 
         /// Cancel any in-flight refresh BEFORE tearing down local
         /// session state — without this, ``performRefresh()`` can
@@ -276,7 +270,6 @@ class AuthService: ObservableObject {
     /// late response from the previous backend is never applied.
     func invalidatePendingRestore() {
         sessionEpoch &+= 1
-        restoredHandshakeToken = nil
     }
 
     /// Restore the previous session on a cold start.
@@ -344,7 +337,6 @@ class AuthService: ObservableObject {
                 return self.isAuthenticated
             }
             self.wsToken = restored.wsToken
-            self.restoredHandshakeToken = (restored.wsToken, restored.wsTokenExp)
             self.currentUser = restored.user
             self.error = nil
             self.isAuthenticated = true
@@ -434,34 +426,6 @@ class AuthService: ObservableObject {
         return fresh?.wsToken
     }
 
-    /// WebSocket token fetch that tells a confirmed session rejection
-    /// apart from a transient failure, so the socket logs the user out
-    /// only when the backend actually refused the session.
-    ///
-    /// For the first handshake after a cold-start restore, the token
-    /// that restore just minted is used once (while still valid), so
-    /// the launch does not immediately rotate the refresh cookie again.
-    func fetchWsToken(forHandshake: Bool) async -> WsTokenFetch {
-        if forHandshake, let restored = restoredHandshakeToken {
-            restoredHandshakeToken = nil
-            if restored.expiresAt.timeIntervalSinceNow > Self.handshakeTokenMinimumLifetime {
-                return .token(restored.token)
-            }
-        }
-        switch await rotate(payload: nil) {
-        case .refreshed(let fresh):
-            return .token(fresh.wsToken)
-        case .rejected:
-            return .rejected
-        case .unavailable:
-            return .unavailable
-        }
-    }
-
-    /// A restored ws_token closer than this to expiry is not reused for
-    /// the handshake; a fresh one is fetched instead.
-    private static let handshakeTokenMinimumLifetime: TimeInterval = 30
-
     func selectActiveWallet(_ publicId: String) async -> Bool {
         guard !isLoggingOut, currentUser != nil else { return false }
         guard !appStateProvider().rejectedWalletIds.contains(publicId) else { return false }
@@ -487,7 +451,6 @@ class AuthService: ObservableObject {
     private func rotate(payload: RefreshTokenPayload?) async -> RefreshAttempt {
         let generation = refreshGeneration
         guard !isLoggingOut, currentUser != nil else { return .rejected }
-        restoredHandshakeToken = nil
 
         /// Payload callers that need a different wallet scope wait for
         /// every already-running rotation before taking ownership of

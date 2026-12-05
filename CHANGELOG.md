@@ -19,9 +19,6 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its cookies.
 - Signing out now always deletes the stored session cookies, so a sign-out made
   while offline is not undone by the next launch.
-- A brief network or server failure while the live connection fetches its token
-  no longer signs the user out, and neither does a server handshake timeout;
-  the app reconnects instead. Only a rejected session ends it.
 
 ## [4.0.0] — 2026-12-03
 
