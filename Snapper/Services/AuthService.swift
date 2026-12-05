@@ -431,8 +431,17 @@ class AuthService: ObservableObject {
         do {
             let (data, response) = try await session.data(for: request)
 
-            guard let httpResponse = response as? HTTPURLResponse,
-                  httpResponse.statusCode == 200 else {
+            guard let httpResponse = response as? HTTPURLResponse else {
+                return nil
+            }
+
+            if httpResponse.statusCode == 404,
+               let rejectedWalletId = payload?.activeWalletPublicId,
+               Self.isWalletNotVisible(data) {
+                return await retryWithoutRejectedHint(rejectedWalletId)
+            }
+
+            guard httpResponse.statusCode == 200 else {
                 return nil
             }
 
@@ -444,6 +453,37 @@ class AuthService: ObservableObject {
             logger.error("Failed to fetch fresh ws_token: \(error)")
             return nil
         }
+    }
+}
+
+extension AuthService {
+    /// Exact ``detail`` the backend's refresh wallet-hint validation
+    /// returns with HTTP 404 when the hinted wallet is outside the
+    /// caller's visibility. Any other 404 body is an ordinary refresh
+    /// failure.
+    private static let walletNotVisibleDetail = "wallet not found"
+
+    private static func isWalletNotVisible(_ data: Data) -> Bool {
+        guard let errorResponse = try? JSONDecoder().decode(ErrorResponse.self, from: data) else {
+            return false
+        }
+        return errorResponse.detail == walletNotVisibleDetail
+    }
+
+    /// The backend rejected the wallet hint as not visible. That says
+    /// nothing about the session itself, so the persisted selection is
+    /// cleared and the refresh is retried exactly once without a hint.
+    /// The retry carries no hint, so it can never take this path again.
+    /// A failed retry (for example a 401) returns `nil`, and callers
+    /// handle it exactly as they handle any failed refresh today.
+    private func retryWithoutRejectedHint(_ rejectedWalletId: String) async -> RefreshData? {
+        guard !Task.isCancelled, !isLoggingOut else { return nil }
+        logger.warning("Refresh rejected an invisible wallet hint; clearing the selection and retrying without a hint")
+        let appState = appStateProvider()
+        if appState.selectedWalletPublicId == rejectedWalletId {
+            appState.selectedWalletPublicId = nil
+        }
+        return await performRefresh(payload: nil)
     }
 }
 
