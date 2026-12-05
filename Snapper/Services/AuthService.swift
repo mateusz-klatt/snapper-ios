@@ -35,6 +35,9 @@ class AuthService: ObservableObject {
     private var refreshGeneration: UInt64 = 0
     private var isLoggingOut = false
     private var logoutTask: Task<Void, Never>?
+    /// Single-flight slot for ``restoreSession()`` so a repeated
+    /// cold-start trigger cannot redeem the one-use refresh cookie twice.
+    private var restoreTask: Task<Bool, Never>?
 
     private let appStateProvider: @Sendable @MainActor () -> AppState
 
@@ -229,6 +232,55 @@ class AuthService: ObservableObject {
             /// log can correlate "stale session on next login" reports.
             logger.warning("Server-side logout failed (local state still cleared): \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// Restore the previous session on a cold start.
+    ///
+    /// The backend keeps the session in an HttpOnly ``refresh_token``
+    /// cookie with a seven-day ``Max-Age``, which ``HTTPCookieStorage``
+    /// persists across app launches. ``isAuthenticated`` and
+    /// ``currentUser`` live only in memory, so without this call every
+    /// relaunch routed to ``LoginView`` and never sent the cookie back.
+    /// A successful ``/auth/refresh`` re-establishes the user, the
+    /// active wallet scope and the WebSocket token. Any failure (no
+    /// cookie, expired or revoked session, offline) leaves the app
+    /// signed out so the login screen is shown.
+    ///
+    /// Returns whether the app is authenticated when the call ends.
+    @discardableResult
+    func restoreSession() async -> Bool {
+        if let restoreTask {
+            return await restoreTask.value
+        }
+        guard !isAuthenticated, currentUser == nil, !isLoggingOut else {
+            return isAuthenticated
+        }
+        let generation = refreshGeneration
+        let task = Task<Bool, Never> { @MainActor [weak self] in
+            guard let self else { return false }
+            defer { self.restoreTask = nil }
+            guard let restored = await self.performRefresh(payload: nil) else {
+                self.logger.info("Cold-start session restore: no valid session, showing login")
+                return false
+            }
+            guard self.refreshGeneration == generation,
+                  !self.isLoggingOut,
+                  !self.isAuthenticated,
+                  self.currentUser == nil else {
+                return self.isAuthenticated
+            }
+            self.wsToken = restored.wsToken
+            self.currentUser = restored.user
+            self.error = nil
+            self.isAuthenticated = true
+            self.logger.info("Cold-start session restore succeeded")
+            await DeviceRegistrationService.shared().onLogin(
+                canRegister: self.hasPermission(.manageSelfAccount)
+            )
+            return true
+        }
+        restoreTask = task
+        return await task.value
     }
 
     func hasPermission(_ permission: Permission) -> Bool {

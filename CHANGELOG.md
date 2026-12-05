@@ -6,6 +6,13 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- A signed-in session now survives an app restart. On a cold start the app
+  sends the persisted refresh cookie to `/api/auth/refresh` and opens on the
+  signed-in screens with the same wallet, instead of always showing the login
+  screen. 3.1.0 (30) and earlier had the same problem (#238).
+
 ## [4.0.0] — 2026-12-03
 
 ### Changed

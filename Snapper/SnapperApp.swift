@@ -134,6 +134,19 @@ struct SnapperApp: App {
 struct RootView: View {
     @Environment(AppState.self) private var appState
     @EnvironmentObject private var authService: AuthService
+    /// False until the cold-start ``AuthService/restoreSession()``
+    /// attempt has finished, so a returning user sees a neutral
+    /// placeholder instead of a flash of ``LoginView``.
+    @State private var sessionRestoreFinished = false
+
+    /// True when this process is the host app for the unit-test bundle.
+    /// The cold-start restore is skipped there so running the unit tests
+    /// never sends the simulator's persisted refresh cookie to a real
+    /// backend or flips ``AuthService.shared`` underneath a test. UI
+    /// tests launch the app without this variable and still restore.
+    private static var isUnitTestHost: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
 
     var body: some View {
         Group {
@@ -161,9 +174,22 @@ struct RootView: View {
                 /// user's in-progress username/password ``@State``.
                 MainTabView()
                     .id(appState.locale)
+            } else if !sessionRestoreFinished {
+                ZStack {
+                    Color.bgBase
+                        .ignoresSafeArea()
+                    ProgressView()
+                }
+                .accessibilityIdentifier("session.restoring")
             } else {
                 LoginView()
             }
+        }
+        .task {
+            if !Self.isUnitTestHost {
+                await authService.restoreSession()
+            }
+            sessionRestoreFinished = true
         }
         .environment(\.locale, LocaleEnvironmentResolver.environmentLocale(for: appState.locale))
         .environment(\.layoutDirection, LocaleEnvironmentResolver.layoutDirection(for: appState.locale))
