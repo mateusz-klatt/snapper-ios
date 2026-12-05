@@ -81,6 +81,22 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(state.walletSessionVersion, sessionBefore, "An eviction is not a session change")
     }
 
+    /// An evicted wallet stays out of every later cache write in the
+    /// same session, and a session change forgets the rejection.
+    func testRejectedWalletIsFilteredFromCacheUntilSessionChange() {
+        let state = AppState(userDefaults: makeIsolatedDefaults())
+        state.evictWallet("wallet-a")
+        XCTAssertEqual(state.rejectedWalletIds, ["wallet-a"])
+
+        state.availableWallets = [makeWallet("wallet-a"), makeWallet("wallet-b")]
+        XCTAssertEqual(state.availableWallets.map(\.publicId), ["wallet-b"])
+
+        state.resetWalletsForSessionChange()
+        XCTAssertTrue(state.rejectedWalletIds.isEmpty)
+        state.availableWallets = [makeWallet("wallet-a")]
+        XCTAssertEqual(state.availableWallets.map(\.publicId), ["wallet-a"])
+    }
+
     func testEvictWalletKeepsUnrelatedSelection() {
         let state = AppState(userDefaults: makeIsolatedDefaults())
         state.availableWallets = [makeWallet("wallet-a"), makeWallet("wallet-b")]

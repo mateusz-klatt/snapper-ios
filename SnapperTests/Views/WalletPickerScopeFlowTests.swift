@@ -128,6 +128,53 @@ final class WalletPickerScopeFlowTests: XCTestCase {
         XCTAssertTrue(authService.isAuthenticated)
     }
 
+    /// Same race, but the second wallet GET still returns the rejected
+    /// wallet (for example from an HTTP cache). The rejected wallet must
+    /// be neither cached nor sent again as a hint.
+    func testRefetchStillContainingRejectedWalletIsNeitherCachedNorSent() async throws {
+        let evicted = Self.wallet("w-evicted")
+        let survivor = Self.wallet("w-survivor")
+        appState.availableWallets = [evicted]
+        appState.selectedWalletPublicId = "w-evicted"
+        let viewModel = WalletPickerViewModel(api: mockAPI, appState: appState)
+        let gate = FetchGate()
+        let fetches = RecordedRequests()
+        mockAPI.fetchWalletsHandler = {
+            await gate.enterAndWait()
+            fetches.append(URLRequest(url: URL(string: "https://example.invalid/wallets")!))
+            return [evicted, survivor]
+        }
+        let requests = RecordedRequests()
+        MockURLProtocol.requestHandler = { request in
+            let index = requests.append(request)
+            if index == 1 {
+                return MockURLProtocol.errorResponse(statusCode: 404, message: "wallet not found")
+            }
+            let scoped: String? = index == 2 ? nil : "w-survivor"
+            return try Self.refreshResponse(for: request, activeWalletPublicId: scoped)
+        }
+
+        let service = authService!
+        let pickerTask = Task { @MainActor in
+            await WalletPicker.refreshWallets(viewModel: viewModel, scoper: service)
+        }
+        await gate.waitUntilEntered()
+        let selected = await authService.selectActiveWallet("w-evicted")
+        XCTAssertFalse(selected)
+
+        gate.release()
+        await pickerTask.value
+
+        XCTAssertEqual(fetches.count, 2)
+        XCTAssertEqual(appState.availableWallets.map(\.publicId), ["w-survivor"])
+        XCTAssertEqual(appState.selectedWalletPublicId, "w-survivor")
+        XCTAssertEqual(requests.hints(), ["w-evicted", "w-survivor"], "The rejected hint is never sent again")
+        XCTAssertEqual(authService.currentUser?.activeWalletPublicId, "w-survivor")
+        let resent = await authService.selectActiveWallet("w-evicted")
+        XCTAssertFalse(resent)
+        XCTAssertEqual(requests.hints(), ["w-evicted", "w-survivor"])
+    }
+
     /// A 401 on the appearance refresh logs out, and the logout empties
     /// the wallet list. The picker must not treat that as a reason to
     /// roll back and delete the valid saved preference.

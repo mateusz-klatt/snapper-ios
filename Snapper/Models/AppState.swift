@@ -48,7 +48,37 @@ final class AppState {
         }
     }
 
-    var availableWallets: [WalletInfo] = []
+    /// The shared wallet cache. Every write, whatever its source, drops
+    /// the wallets in ``rejectedWalletIds``, so a stale or HTTP-cached
+    /// list response can never put a rejected wallet back.
+    var availableWallets: [WalletInfo] = [] {
+        didSet {
+            guard availableWallets.contains(where: { rejectedWalletIds.contains($0.publicId) }) else { return }
+            availableWallets.removeAll { rejectedWalletIds.contains($0.publicId) }
+        }
+    }
+
+    /// Wallets the backend rejected as not visible (refresh HTTP 404
+    /// "wallet not found") in the current session. They are kept out of
+    /// the wallet cache and are never sent as an active wallet hint
+    /// again. Only a session change (login or logout) clears the set.
+    @ObservationIgnored
+    private(set) var rejectedWalletIds: Set<String> = []
+
+    /// The last selection that a successful backend scope confirmed (or
+    /// the persisted selection before any scope in this process). A
+    /// failed automatic scope may only roll back to this value.
+    @ObservationIgnored
+    private(set) var committedWalletPublicId: String?
+
+    /// Incremented by every successful scope commit. A failed automatic
+    /// scope rolls back only if no scope succeeded after it started.
+    @ObservationIgnored
+    private(set) var walletScopeCommitVersion: UInt64 = 0
+
+    /// In-flight automatic scope operations, keyed by target wallet.
+    @ObservationIgnored
+    private var automaticScopes: [String: Task<Bool, Never>] = [:]
 
     /// Version of the shared wallet list. A wallet eviction or a session
     /// change increments it. A wallet load records the version before
@@ -67,15 +97,47 @@ final class AppState {
     @ObservationIgnored
     private(set) var walletSessionVersion: UInt64 = 0
 
-    /// Remove a wallet the backend reported as not visible and clear
-    /// the selection if it points at that wallet. This invalidates
-    /// every wallet load that is still in flight.
+    /// Remove a wallet the backend reported as not visible, record it
+    /// as rejected for the rest of the session, and clear the selection
+    /// if it points at that wallet. This invalidates every wallet load
+    /// that is still in flight.
     func evictWallet(_ publicId: String) {
         walletListVersion &+= 1
+        rejectedWalletIds.insert(publicId)
         if selectedWalletPublicId == publicId {
             selectedWalletPublicId = nil
         }
+        if committedWalletPublicId == publicId {
+            committedWalletPublicId = nil
+        }
         availableWallets.removeAll { $0.publicId == publicId }
+    }
+
+    /// Record a selection that the backend scope confirmed.
+    func recordCommittedWalletScope(_ publicId: String) {
+        committedWalletPublicId = publicId
+        walletScopeCommitVersion &+= 1
+    }
+
+    /// Single-flight automatic scope to `publicId`. A second caller for
+    /// the same target awaits the request that is already in flight and
+    /// does not send its own. Rejected wallets are refused without a
+    /// request. A success is recorded as the committed selection.
+    func scopeAutomatically(to publicId: String, using scoper: WalletScopeSelecting) async -> Bool {
+        guard !rejectedWalletIds.contains(publicId) else { return false }
+        if let inFlight = automaticScopes[publicId] {
+            return await inFlight.value
+        }
+        let task = Task { @MainActor in await scoper.selectActiveWallet(publicId) }
+        automaticScopes[publicId] = task
+        let succeeded = await task.value
+        if automaticScopes[publicId] == task {
+            automaticScopes[publicId] = nil
+        }
+        if succeeded {
+            recordCommittedWalletScope(publicId)
+        }
+        return succeeded
     }
 
     /// Clear the cached wallet list when the session changes (login or
@@ -85,6 +147,7 @@ final class AppState {
     func resetWalletsForSessionChange() {
         walletListVersion &+= 1
         walletSessionVersion &+= 1
+        rejectedWalletIds = []
         availableWallets = []
     }
 
@@ -94,14 +157,15 @@ final class AppState {
     /// discarded response may have been the only source of the wallets
     /// that are still visible. Returns `nil` when the session changed or
     /// the second response is stale as well, so the caller can surface a
-    /// retryable state instead of committing an old list.
+    /// retryable state instead of committing an old list. Rejected
+    /// wallets are filtered out of the returned list.
     func fetchCurrentWalletList(using api: APIClientProtocol) async throws -> [WalletInfo]? {
         let sessionAtStart = walletSessionVersion
         for _ in 0..<2 {
             let versionAtStart = walletListVersion
             let wallets = try await api.fetchWallets()
             if walletListVersion == versionAtStart {
-                return wallets
+                return wallets.filter { !rejectedWalletIds.contains($0.publicId) }
             }
             if walletSessionVersion != sessionAtStart {
                 return nil
@@ -206,6 +270,7 @@ final class AppState {
         self.preferredLanguagesProvider = preferredLanguagesProvider
         self.apiClientProvider = apiClientProvider
         self.selectedWalletPublicId = userDefaults.string(forKey: Self.walletKey)
+        self.committedWalletPublicId = userDefaults.string(forKey: Self.walletKey)
         self.locale = LocaleResolver.resolveInitialLocale(
             userDefaults: userDefaults,
             preferredLanguages: preferredLanguagesProvider(),

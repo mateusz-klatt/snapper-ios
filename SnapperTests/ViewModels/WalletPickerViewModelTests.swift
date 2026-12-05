@@ -506,6 +506,85 @@ final class WalletPickerViewModelTests: XCTestCase {
     }
 }
 
+/// Two pickers that auto-scope the same wallet share one request: the
+/// second picker awaits the first one's result instead of sending its
+/// own refresh.
+extension WalletPickerViewModelTests {
+    func testConcurrentPickersCoalesceAutomaticScopeForSameTarget() async {
+        let wallets = [makeWallet(publicId: "p-b")]
+        mockAPI.fetchWalletsHandler = { wallets }
+        let scoper = FakeWalletScoper()
+        let latch = ScopeLatch()
+        scoper.hold = { await latch.hold() }
+        let pickerA = makeViewModel()
+        let pickerB = makeViewModel()
+
+        let taskA = Task { await pickerA.loadAndScope(using: scoper) }
+        await latch.waitUntilStarted()
+        let taskB = Task { await pickerB.loadAndScope(using: scoper) }
+        for _ in 0..<50 {
+            await Task.yield()
+        }
+        latch.open()
+        await taskA.value
+        await taskB.value
+
+        XCTAssertEqual(scoper.requestedWalletIds, ["p-b"])
+        XCTAssertEqual(scoper.scopedWalletId, "p-b")
+        XCTAssertEqual(appState.selectedWalletPublicId, "p-b")
+        XCTAssertEqual(appState.committedWalletPublicId, "p-b")
+    }
+
+    /// Picker A's automatic scope to B fails transiently while picker B
+    /// successfully scopes the same wallet. A must not roll back over
+    /// B's committed success: the selection stays B and the backend
+    /// is scoped to B.
+    func testFailedAutomaticScopeDoesNotUndoLaterSuccessForSameTarget() async {
+        let wallets = [makeWallet(publicId: "p-b")]
+        mockAPI.fetchWalletsHandler = { wallets }
+        let scoperA = FakeWalletScoper()
+        scoperA.result = false
+        let latch = ScopeLatch()
+        scoperA.hold = { await latch.hold() }
+        let scoperB = FakeWalletScoper()
+        let pickerA = makeViewModel()
+        let pickerB = makeViewModel()
+
+        let taskA = Task { await pickerA.loadAndScope(using: scoperA) }
+        await latch.waitUntilStarted()
+        if await scoperB.selectActiveWallet("p-b") {
+            pickerB.selectWallet("p-b")
+        }
+        latch.open()
+        await taskA.value
+
+        XCTAssertEqual(scoperA.requestedWalletIds, ["p-b"])
+        XCTAssertEqual(scoperB.scopedWalletId, "p-b")
+        XCTAssertEqual(appState.selectedWalletPublicId, "p-b")
+        XCTAssertEqual(userDefaults.string(forKey: "selected_wallet_public_id"), "p-b")
+        XCTAssertEqual(appState.committedWalletPublicId, "p-b")
+    }
+
+    /// A rejected wallet is never auto-selected or sent, even when a
+    /// later list response still contains it.
+    func testRejectedWalletIsNeitherCachedNorScoped() async {
+        let appState = self.appState!
+        appState.evictWallet("p-rejected")
+        let wallets = [makeWallet(publicId: "p-rejected"), makeWallet(publicId: "p-ok")]
+        mockAPI.fetchWalletsHandler = { wallets }
+        let scoper = FakeWalletScoper()
+
+        await makeViewModel().loadAndScope(using: scoper)
+
+        XCTAssertEqual(appState.availableWallets.map(\.publicId), ["p-ok"])
+        XCTAssertEqual(appState.selectedWalletPublicId, "p-ok")
+        XCTAssertEqual(scoper.requestedWalletIds, ["p-ok"])
+        let refused = await appState.scopeAutomatically(to: "p-rejected", using: scoper)
+        XCTAssertFalse(refused)
+        XCTAssertEqual(scoper.requestedWalletIds, ["p-ok"])
+    }
+}
+
 /// Counts stubbed wallet fetches from inside the `@Sendable` handler.
 private final class PickerCallCounter: @unchecked Sendable {
     private let lock = NSLock()
@@ -522,11 +601,46 @@ private final class FakeWalletScoper: WalletScopeSelecting {
     var hasActiveWalletSession = true
     var result = true
     var onSelect: ((String) -> Void)?
+    var hold: (() async -> Void)?
     private(set) var requestedWalletIds: [String] = []
+    private(set) var scopedWalletId: String?
 
     func selectActiveWallet(_ publicId: String) async -> Bool {
         requestedWalletIds.append(publicId)
         onSelect?(publicId)
+        await hold?()
+        if result {
+            scopedWalletId = publicId
+        }
         return result
+    }
+}
+
+/// Holds a fake scope request until the test opens it, and lets the
+/// test wait until the request has started.
+@MainActor
+private final class ScopeLatch {
+    private var started = false
+    private var isOpen = false
+    private var startedWaiter: CheckedContinuation<Void, Never>?
+    private var openWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func hold() async {
+        started = true
+        startedWaiter?.resume()
+        startedWaiter = nil
+        if isOpen { return }
+        await withCheckedContinuation { openWaiters.append($0) }
+    }
+
+    func waitUntilStarted() async {
+        if started { return }
+        await withCheckedContinuation { startedWaiter = $0 }
+    }
+
+    func open() {
+        isOpen = true
+        openWaiters.forEach { $0.resume() }
+        openWaiters = []
     }
 }

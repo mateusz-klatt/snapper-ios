@@ -290,6 +290,7 @@ class AuthService: ObservableObject {
     func selectActiveWallet(_ publicId: String) async -> Bool {
         guard !isLoggingOut, currentUser != nil else { return false }
         let appState = appStateProvider()
+        guard !appState.rejectedWalletIds.contains(publicId) else { return false }
         guard appState.availableWallets.contains(where: { $0.publicId == publicId }) else {
             if !appState.availableWallets.isEmpty, appState.selectedWalletPublicId == publicId {
                 appState.selectedWalletPublicId = nil
@@ -363,7 +364,8 @@ class AuthService: ObservableObject {
         }
 
         if let requestedWalletId = payload?.activeWalletPublicId,
-           !appStateProvider().availableWallets.contains(where: { $0.publicId == requestedWalletId }) {
+           appStateProvider().rejectedWalletIds.contains(requestedWalletId)
+            || !appStateProvider().availableWallets.contains(where: { $0.publicId == requestedWalletId }) {
             return .failed
         }
 
