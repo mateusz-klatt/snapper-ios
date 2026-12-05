@@ -26,7 +26,19 @@ final class OrdersViewModel {
 
     var orders: [OrderStatus] = []
     var executions: [ExecutionRecord] = []
-    var isLoading: Bool = false
+    /// Number of ``reload(presentationID:)`` fetches still running.
+    /// Pull-to-refresh, debounced WebSocket reloads, cancel and
+    /// post-submit refreshes can overlap; counting them keeps
+    /// ``isLoading`` true until the last one finishes.
+    private(set) var inFlightReloads = 0
+
+    /// True while any orders/executions fetch is in flight. Derived
+    /// from ``inFlightReloads`` so an early finisher cannot clear it
+    /// while another fetch is still pending, which would flash the
+    /// empty state over a list that is about to fill.
+    var isLoading: Bool {
+        return inFlightReloads > 0
+    }
     var errorMessage: String?
     var submitError: String?
     private(set) var newOrderPresentation: NewOrderPresentation?
@@ -183,13 +195,17 @@ final class OrdersViewModel {
     }
 
     func load() async {
-        isLoading = true
-        defer { isLoading = false }
         _ = await reload(presentationID: nil)
     }
 
     /// Fetch first, then publish only while the submitting presentation still owns the result.
+    ///
+    /// The one fetch path for every caller (initial load, pull-to-refresh,
+    /// WebSocket reload, cancel and post-submit refresh), so each one
+    /// counts toward ``isLoading`` for exactly as long as it runs.
     private func reload(presentationID: UUID?) async -> Bool {
+        inFlightReloads += 1
+        defer { inFlightReloads -= 1 }
         async let ordersResult = api.fetchOrders()
         async let executionsResult = api.fetchExecutions()
 
