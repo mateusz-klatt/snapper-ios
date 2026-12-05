@@ -11,7 +11,7 @@ import Foundation
 /// 2. First supported language and script in ``preferredLanguages``.
 ///    A regional picker value is retained only when it uses that
 ///    language; otherwise the language's supported country is used.
-/// 3. ``AppLocale/defaultLocale`` (``.ie``).
+/// 3. ``AppLocale/defaultLocale`` (English, United States).
 enum LocaleResolver {
 
     /// Resolve from both UserDefaults precedence + system preferred

@@ -25,7 +25,7 @@ final class AppLocaleTests: XCTestCase {
     }
 
     func testDefaultLocaleIsIE() {
-        XCTAssertEqual(AppLocale.defaultLocale, .ie)
+        XCTAssertEqual(AppLocale.defaultLocale, .us)
     }
 
     func testIdentifiableIdMatchesRawValue() {

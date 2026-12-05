@@ -45,6 +45,15 @@ final class LoginViewModelTests: XCTestCase {
         return LoginViewModel(authService: mockAuthService)
     }
 
+    private func makeBackendDefaults() throws -> UserDefaults {
+        let suiteName = "test.LoginViewModelTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock {
+            UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        }
+        return defaults
+    }
+
     func testInitialState() async {
         let viewModel = await createViewModel()
         await MainActor.run {
@@ -55,6 +64,79 @@ final class LoginViewModelTests: XCTestCase {
             XCTAssertNil(viewModel.errorMessage(in: .en))
             XCTAssertFalse(viewModel.isAuthenticated)
         }
+    }
+
+    func testBackendDraftPrefillsBundledURLAndRestoresItAfterReset() throws {
+        let store = BackendURLStore(userDefaults: try makeBackendDefaults())
+        let bundledURL = AppConfig.AppConfiguration.load().baseURL
+        let viewModel = LoginViewModel(authService: mockAuthService, backendURLStore: store)
+
+        XCTAssertFalse(bundledURL.isEmpty)
+        XCTAssertEqual(viewModel.backendDraft, bundledURL)
+        XCTAssertEqual(viewModel.displayedBackendURL, bundledURL)
+        XCTAssertFalse(viewModel.hasBackendOverride)
+
+        let customURL = "https://custom.example.com"
+        viewModel.backendDraft = customURL
+        XCTAssertEqual(store.currentEffectiveURL().absoluteString, bundledURL)
+        viewModel.saveBackendOverride(try XCTUnwrap(BackendURLStore.canonicalize(viewModel.backendDraft)))
+        XCTAssertEqual(viewModel.displayedBackendURL, customURL)
+        XCTAssertEqual(store.currentEffectiveURL().absoluteString, customURL)
+        XCTAssertTrue(viewModel.hasBackendOverride)
+
+        viewModel.backendDraft = "unfinished edit"
+        viewModel.refillBackendDraft()
+        XCTAssertEqual(viewModel.backendDraft, customURL)
+
+        viewModel.resetBackendOverride()
+        XCTAssertEqual(viewModel.backendDraft, bundledURL)
+        XCTAssertEqual(viewModel.displayedBackendURL, bundledURL)
+        XCTAssertEqual(store.currentEffectiveURL().absoluteString, bundledURL)
+        XCTAssertFalse(viewModel.hasBackendOverride)
+    }
+
+    func testBackendDraftPrefillsPersistedOverride() throws {
+        let defaults = try makeBackendDefaults()
+        let customURL = "https://custom.example.com"
+        defaults.set(customURL, forKey: BackendURLStore.userDefaultsKey)
+        let store = BackendURLStore(userDefaults: defaults)
+        let viewModel = LoginViewModel(authService: mockAuthService, backendURLStore: store)
+
+        XCTAssertEqual(viewModel.backendDraft, customURL)
+        XCTAssertEqual(viewModel.displayedBackendURL, customURL)
+        XCTAssertTrue(viewModel.hasBackendOverride)
+    }
+
+    func testRefillBackendDraftReadsURLChangedAfterInit() throws {
+        let store = BackendURLStore(userDefaults: try makeBackendDefaults())
+        let viewModel = LoginViewModel(authService: mockAuthService, backendURLStore: store)
+        let newURL = try XCTUnwrap(BackendURLStore.canonicalize("https://new.example.com"))
+        store.saveOverride(newURL)
+
+        viewModel.refillBackendDraft()
+
+        XCTAssertEqual(viewModel.backendDraft, newURL.absoluteString)
+        XCTAssertEqual(viewModel.displayedBackendURL, newURL.absoluteString)
+        XCTAssertTrue(viewModel.hasBackendOverride)
+    }
+
+    func testSavingBundledBackendDraftClearsPersistedOverride() throws {
+        let defaults = try makeBackendDefaults()
+        defaults.set("https://custom.example.com", forKey: BackendURLStore.userDefaultsKey)
+        let store = BackendURLStore(userDefaults: defaults)
+        let bundledURL = store.bundledBaseURL().absoluteString
+        guard let canonicalDefault = BackendURLStore.canonicalize(bundledURL) else {
+            throw XCTSkip("The bundled URL cannot be saved under this build's URL policy.")
+        }
+        let viewModel = LoginViewModel(authService: mockAuthService, backendURLStore: store)
+        viewModel.backendDraft = " \(canonicalDefault.absoluteString)/ "
+
+        viewModel.saveBackendOverride(try XCTUnwrap(BackendURLStore.canonicalize(viewModel.backendDraft)))
+
+        XCTAssertNil(defaults.string(forKey: BackendURLStore.userDefaultsKey))
+        XCTAssertFalse(viewModel.hasBackendOverride)
+        XCTAssertEqual(store.currentEffectiveURL().absoluteString, bundledURL)
+        XCTAssertEqual(viewModel.backendDraft, bundledURL)
     }
 
     func testIsLoginEnabledWhenFieldsEmpty() async {
@@ -105,12 +187,14 @@ final class LoginViewModelTests: XCTestCase {
 
     func testLoginSuccess() async {
         let viewModel = await createViewModel()
+        let expectedLoginURL = viewModel.displayedBackendURL + AppConfig.apiPrefix + AppConfig.Endpoints.login
 
         var requestCount = 0
         MockURLProtocol.requestHandler = { request in
             requestCount += 1
 
             if requestCount == 1 {
+                XCTAssertEqual(request.url?.absoluteString, expectedLoginURL)
 
                 let json: [String: Any] = [
                     "sequence_id": 1,
