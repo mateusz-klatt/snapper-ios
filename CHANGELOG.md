@@ -6,6 +6,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.0.1] — 2026-12-05
+
 ### Fixed
 
 - A signed-in session now survives an app restart. On a cold start the app
@@ -19,6 +21,16 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its cookies.
 - Signing out now always deletes the stored session cookies, so a sign-out made
   while offline is not undone by the next launch.
+- A refresh that names a wallet the backend can no longer see ("wallet not
+  found", 404) no longer signs the user out. The app clears the stored wallet
+  and retries once without it (#245). The wallet picker never sends a rejected
+  wallet again in the same session, and concurrent automatic wallet selections
+  no longer undo each other (#241).
+- The login screen prefills the backend URL field with the current backend
+  (#236).
+- With no stored language, the app follows the system language and falls back
+  to US English instead of Irish (#237).
+- Polish: the venue-accounts screen title reads "Konta na platformie".
 - Sign-in, session refresh, session restore and sign-out no longer follow any
   redirect, and other API calls no longer follow a redirect to a different
   origin. A response that comes from a different origin is rejected. Another
