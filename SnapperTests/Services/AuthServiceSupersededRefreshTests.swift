@@ -22,6 +22,7 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
     private var cookieStorage: HTTPCookieStorage!
     private var appState: AppState!
     private var transport: HoldingAuthTransport!
+    private var restHosts: AuthRequestLog!
 
     override func setUp() {
         super.setUp()
@@ -41,8 +42,13 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
         appState.locale = .us
 
         transport = HoldingAuthTransport(session: session)
+        restHosts = AuthRequestLog()
+        let hosts = restHosts!
         AuthStubURLProtocol.handler = { request in
             let path = request.url?.path() ?? ""
+            if !path.contains("/auth/") {
+                hosts.record(request.url?.host() ?? "")
+            }
             if path.hasSuffix(AppConfig.Endpoints.logout) {
                 return (Self.response(for: request, statusCode: 204), nil)
             }
@@ -59,6 +65,7 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
         cookieStorage = nil
         appState = nil
         transport = nil
+        restHosts = nil
         super.tearDown()
     }
 
@@ -447,6 +454,211 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
         XCTAssertEqual(service.logoutCalls, 1, "A second 401 for the current session still logs out.")
     }
 
+    /// A backend switch right after the request took its session
+    /// snapshot does not move the request: it goes to the pinned
+    /// backend only, and its stale 401 neither refreshes nor logs out.
+    func testBackendSwitchAfterPinningKeepsRequestOnPinnedBackend() async {
+        let backend = SupersededBackendBox(Self.backendBaseURL)
+        let service = makeService(baseURL: { backend.value })
+        let client = APIClient(session: session, authService: service, apiBaseURLProvider: { backend.value })
+        transport.setHeldRefreshLimit(0)
+        service.afterRequestContext = { [unowned self] in
+            service.afterRequestContext = nil
+            self.switchBackend(backend, service: service)
+        }
+
+        let error = await Self.outcome { try await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL") }
+
+        XCTAssertTrue(error is CancellationError, "Unexpected error: \(String(describing: error))")
+        XCTAssertEqual(restHosts.count(ofSuffix: "other.example"), 0, "Nothing may reach the new backend.")
+        XCTAssertEqual(restHosts.count(ofSuffix: "backend.example"), 1)
+        XCTAssertEqual(transport.log.count(ofSuffix: AppConfig.Endpoints.refresh), 0)
+        XCTAssertEqual(service.logoutCalls, 0)
+        XCTAssertEqual(newBackendCookieValues(), ["new-backend-cookie"])
+    }
+
+    /// The session changes after the refresh succeeded but before the
+    /// replay: the replay keeps the original pin, finds it stale and is
+    /// refused without sending anything.
+    func testReplayAfterSessionChangeIsRefused() async {
+        let backend = SupersededBackendBox(Self.backendBaseURL)
+        let service = makeService(baseURL: { backend.value })
+        let client = APIClient(session: session, authService: service, apiBaseURLProvider: { backend.value })
+        transport.setHeldRefreshLimit(0)
+        let hosts = restHosts!
+        AuthStubURLProtocol.handler = { request in
+            if request.url?.path().hasSuffix(AppConfig.Endpoints.refresh) == true {
+                return Self.authSuccess(for: request, username: "alice", setCookie: "rotated-cookie")
+            }
+            hosts.record(request.url?.host() ?? "")
+            return (Self.response(for: request, statusCode: 401), Data(#"{"detail":"expired"}"#.utf8))
+        }
+        service.afterRefresh = { [unowned self] _ in
+            service.afterRefresh = nil
+            self.switchBackend(backend, service: service)
+        }
+
+        let error = await Self.outcome { try await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL") }
+
+        XCTAssertTrue(error is CancellationError, "Unexpected error: \(String(describing: error))")
+        XCTAssertEqual(restHosts.count(ofSuffix: "backend.example"), 1, "The replay must not be sent.")
+        XCTAssertEqual(restHosts.count(ofSuffix: "other.example"), 0)
+        XCTAssertEqual(service.logoutCalls, 0)
+    }
+
+    /// The session changes after the replay's session check passed but
+    /// before its answer is used: the replay never reaches the new
+    /// backend and its answer is refused.
+    func testReplayAnswerAfterSessionChangeIsRefused() async {
+        let backend = SupersededBackendBox(Self.backendBaseURL)
+        let service = makeService(baseURL: { backend.value })
+        let client = APIClient(session: session, authService: service, apiBaseURLProvider: { backend.value })
+        transport.setHeldRefreshLimit(0)
+        let hosts = restHosts!
+        AuthStubURLProtocol.handler = { request in
+            if request.url?.path().hasSuffix(AppConfig.Endpoints.refresh) == true {
+                return Self.authSuccess(for: request, username: "alice", setCookie: "rotated-cookie")
+            }
+            hosts.record(request.url?.host() ?? "")
+            let status = hosts.count(ofSuffix: "") == 1 ? 401 : 200
+            return (Self.response(for: request, statusCode: status), Data("[]".utf8))
+        }
+        service.afterReplayContext = { [unowned self] in
+            service.afterReplayContext = nil
+            self.switchBackend(backend, service: service)
+        }
+
+        let error = await Self.outcome { try await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL") }
+
+        XCTAssertTrue(error is CancellationError, "Unexpected error: \(String(describing: error))")
+        XCTAssertEqual(restHosts.count(ofSuffix: "backend.example"), 2)
+        XCTAssertEqual(restHosts.count(ofSuffix: "other.example"), 0, "Nothing may reach the new backend.")
+        XCTAssertEqual(service.logoutCalls, 0)
+    }
+
+    /// A REST caller cancelled at the last moment before the logout
+    /// gate does not log out.
+    func testCancellationJustBeforeLogoutGateDoesNotLogOut() async {
+        let service = makeService(baseURL: { Self.backendBaseURL })
+        let client = APIClient(session: session, authService: service, apiBaseURLProvider: { Self.backendBaseURL })
+        transport.setHeldRefreshLimit(0)
+        let gate = TestGate()
+        service.logoutGate = gate
+
+        let call = Task { @MainActor in await Self.outcome { try await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL") } }
+        await gate.waitUntilArrived()
+        call.cancel()
+        gate.open()
+        _ = await call.value
+
+        XCTAssertEqual(service.logoutCalls, 0)
+        XCTAssertTrue(service.isAuthenticated)
+        XCTAssertEqual(transport.log.count(ofSuffix: AppConfig.Endpoints.refresh), 1)
+    }
+
+    /// A proactive reauth that a disconnect cancelled, and whose refresh
+    /// only succeeds after the reconnect, leaves the replacement socket
+    /// alone.
+    func testCancelledProactiveReauthDoesNotDropReplacementSocket() async {
+        let service = makeService(baseURL: { Self.backendBaseURL })
+        let first = FakeWebSocketTask()
+        let replacement = FakeWebSocketTask()
+        let manager = WebSocketManager(
+            authService: service,
+            taskFactory: FakeWebSocketTaskFactory(tasks: [first, replacement]),
+            sleeper: FakeSleeper(),
+            webSocketURLProvider: { "wss://backend.example/api/ws" },
+            reconnectScheduler: { _, _ in }
+        )
+        manager.connect()
+        manager.handleRawMessage(Self.authCompleteFrame(expiration: Date(timeIntervalSinceNow: -1)))
+        let refresh = await transport.heldRequests.next()
+
+        manager.disconnect()
+        manager.connect()
+        let url = Self.url(Self.backendBaseURL, AppConfig.Endpoints.refresh)
+        let (response, body) = Self.authSuccess(for: URLRequest(url: url), username: "alice", setCookie: "rotated-cookie")
+        refresh.release(.respond(response, body))
+        await service.refreshExits.wait(for: 1)
+
+        XCTAssertEqual(replacement.cancelCount, 0, "The replacement socket must stay open.")
+        XCTAssertEqual(manager.connectionState, .connecting)
+        XCTAssertEqual(service.logoutCalls, 0)
+        manager.disconnect()
+    }
+
+    /// A proactive reauth cancelled by a newer schedule on the same,
+    /// still-live socket is ignored when its refresh answers: the
+    /// socket stays open.
+    func testCancelledProactiveReauthOnSameSocketIsIgnored() async {
+        let service = makeService(baseURL: { Self.backendBaseURL })
+        let socket = FakeWebSocketTask()
+        let manager = WebSocketManager(
+            authService: service,
+            taskFactory: FakeWebSocketTaskFactory(task: socket),
+            sleeper: CancelledSleeper(),
+            webSocketURLProvider: { "wss://backend.example/api/ws" },
+            reconnectScheduler: { _, _ in }
+        )
+        manager.connect()
+        manager.handleRawMessage(Self.authCompleteFrame(expiration: Date(timeIntervalSinceNow: -1)))
+        let refresh = await transport.heldRequests.next()
+
+        manager.handleRawMessage(Self.authCompleteFrame(expiration: Date(timeIntervalSinceNow: 3600)))
+        let url = Self.url(Self.backendBaseURL, AppConfig.Endpoints.refresh)
+        let (response, body) = Self.authSuccess(for: URLRequest(url: url), username: "alice", setCookie: "rotated-cookie")
+        refresh.release(.respond(response, body))
+        await service.refreshExits.wait(for: 1)
+
+        XCTAssertEqual(socket.cancelCount, 0, "A cancelled reauth must not drop the socket.")
+        XCTAssertEqual(manager.connectionState, .connected)
+        manager.disconnect()
+    }
+
+    /// A server-requested reauth whose socket was replaced by a
+    /// reconnect is ignored when its refresh fails: no logout, and the
+    /// replacement socket stays open.
+    func testReauthForReplacedSocketIsIgnored() async {
+        let service = makeService(baseURL: { Self.backendBaseURL })
+        let first = FakeWebSocketTask()
+        let replacement = FakeWebSocketTask()
+        let manager = WebSocketManager(
+            authService: service,
+            taskFactory: FakeWebSocketTaskFactory(tasks: [first, replacement]),
+            sleeper: CancelledSleeper(),
+            webSocketURLProvider: { "wss://backend.example/api/ws" },
+            reconnectScheduler: { _, _ in }
+        )
+        manager.connect()
+        manager.handleRawMessage(.string(#"{"type":"reauth_required"}"#))
+        let refresh = await transport.heldRequests.next()
+
+        manager.disconnect()
+        manager.connect()
+        refresh.release(.fail(URLError(.networkConnectionLost)))
+        await service.refreshExits.wait(for: 1)
+
+        XCTAssertEqual(service.logoutCalls, 0, "A refresh for a replaced socket must not log out.")
+        XCTAssertEqual(replacement.cancelCount, 0)
+        XCTAssertEqual(manager.connectionState, .connecting)
+        manager.disconnect()
+    }
+
+    nonisolated private static func authCompleteFrame(expiration: Date) -> URLSessionWebSocketTask.Message {
+        let json: [String: Any] = [
+            "type": "auth_complete",
+            "sequence_id": 5,
+            "public_id": "01961234-5678-7000-8000-000000002564",
+            "timestamp": "2026-12-05T10:00:00Z",
+            "session_id": "session-256",
+            "available_topics": [],
+            "user_role": "viewer",
+            "ws_token_exp": ISO8601DateFormatter().string(from: expiration)
+        ]
+        let data = try! JSONSerialization.data(withJSONObject: json)
+        return .string(String(decoding: data, as: UTF8.self))
+    }
+
     private func makeService(baseURL: @escaping @MainActor () -> String) -> ObservedAuthService {
         let state = appState!
         let transport = transport!
@@ -643,6 +855,33 @@ final class APIClientPinnedRecoveryTests: XCTestCase {
         XCTAssertEqual(logoutCalls, 1)
     }
 
+    /// A REST caller cancelled while its refresh is pending does not
+    /// log out when the refresh then fails.
+    func testCancelledCallerDoesNotLogOutAfterFailedRefresh() async {
+        let auth = FakeAuthService()
+        await auth.setNextOutcome(.failed)
+        let gate = TestGate()
+        await auth.setRefreshBarrier { await gate.pass() }
+        let client = APIClient(session: session, authService: auth, apiBaseURLProvider: { "https://backend.example/api" })
+
+        let call = Task { @MainActor () -> Error? in
+            do {
+                _ = try await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL")
+                return nil
+            } catch {
+                return error
+            }
+        }
+        await gate.waitUntilArrived()
+        call.cancel()
+        gate.open()
+        let error = await call.value
+
+        XCTAssertTrue(error is CancellationError, "Unexpected error: \(String(describing: error))")
+        let logoutPins = await auth.logoutPins
+        XCTAssertEqual(logoutPins, [], "The logout gate must not be reached.")
+    }
+
     /// Once the pinned session has been replaced, a failed recovery
     /// does not log out.
     func testFailedRecoveryForReplacedSessionDoesNotLogOut() async {
@@ -667,15 +906,77 @@ final class APIClientPinnedRecoveryTests: XCTestCase {
 private final class ObservedAuthService: AuthService {
     private(set) var logoutCalls = 0
     let refreshEntries = RefreshEntries()
+    /// Recorded just before a refresh answers its caller, which then
+    /// acts on the answer without suspending.
+    let refreshExits = RefreshEntries()
+    /// Runs right after a refresh produced its answer.
+    var afterRefresh: ((WsTokenRefresh) -> Void)?
+    /// Runs right after a request's session snapshot was taken.
+    var afterRequestContext: (() -> Void)?
+    /// Runs right after a replay's session check passed.
+    var afterReplayContext: (() -> Void)?
+    /// Awaited by ``logoutIfCurrent(_:)`` before its own checks.
+    var logoutGate: TestGate?
 
     override func refreshWsToken(pinnedTo pin: SessionPin) async -> WsTokenRefresh {
         refreshEntries.record()
-        return await super.refreshWsToken(pinnedTo: pin)
+        let outcome = await super.refreshWsToken(pinnedTo: pin)
+        afterRefresh?(outcome)
+        refreshExits.record()
+        return outcome
+    }
+
+    override func requestContext(for target: RequestTarget) -> RequestContext {
+        let context = super.requestContext(for: target)
+        afterRequestContext?()
+        return context
+    }
+
+    override func replayContext(for target: RequestTarget, ifCurrent pin: SessionPin) -> RequestContext? {
+        let context = super.replayContext(for: target, ifCurrent: pin)
+        if context != nil {
+            afterReplayContext?()
+        }
+        return context
+    }
+
+    override func logoutIfCurrent(_ pin: SessionPin) async {
+        await logoutGate?.pass()
+        await super.logoutIfCurrent(pin)
     }
 
     override func logout() async {
         logoutCalls += 1
         await super.logout()
+    }
+}
+
+/// One-shot barrier: ``pass()`` records the arrival and waits until the
+/// test calls ``open()``.
+@MainActor
+final class TestGate {
+    private var arrived = false
+    private var arrivalWaiter: CheckedContinuation<Void, Never>?
+    private var opener: CheckedContinuation<Void, Never>?
+    private var isOpen = false
+
+    func pass() async {
+        arrived = true
+        arrivalWaiter?.resume()
+        arrivalWaiter = nil
+        guard !isOpen else { return }
+        await withCheckedContinuation { opener = $0 }
+    }
+
+    func waitUntilArrived() async {
+        guard !arrived else { return }
+        await withCheckedContinuation { arrivalWaiter = $0 }
+    }
+
+    func open() {
+        isOpen = true
+        opener?.resume()
+        opener = nil
     }
 }
 
@@ -865,4 +1166,12 @@ final class AuthStubURLProtocol: URLProtocol {
     }
 
     override func stopLoading() {}
+}
+
+/// Sleeper whose sleep is always cancelled, so a scheduled proactive
+/// reauth never fires.
+private actor CancelledSleeper: Sleeper {
+    func sleep(seconds: TimeInterval) async throws {
+        throw CancellationError()
+    }
 }

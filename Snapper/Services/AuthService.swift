@@ -514,11 +514,23 @@ class AuthService: ObservableObject {
     /// caller that pinned a session which has since been replaced must
     /// not tear down its replacement, so this is then a no-op.
     func logoutIfCurrent(_ pin: SessionPin) async {
-        guard isSessionCurrent(pin) else {
-            logger.info("Skipping a logout requested for a session that has since been replaced")
+        guard !Task.isCancelled, isSessionCurrent(pin) else {
+            logger.info("Skipping a logout requested by a cancelled caller or for a replaced session")
             return
         }
         await logout()
+    }
+
+    /// The pin and the request snapshot in one main-actor step; the URL
+    /// always uses the pin's backend.
+    func requestContext(for target: RequestTarget) -> RequestContext {
+        let pin = sessionPin()
+        return RequestContext(pin: pin, baseURL: pin.baseURL, target: target)
+    }
+
+    func replayContext(for target: RequestTarget, ifCurrent pin: SessionPin) -> RequestContext? {
+        guard !Task.isCancelled, isSessionCurrent(pin) else { return nil }
+        return RequestContext(pin: pin, baseURL: pin.baseURL, target: target)
     }
 
     func selectActiveWallet(_ publicId: String) async -> Bool {

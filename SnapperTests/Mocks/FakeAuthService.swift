@@ -27,6 +27,9 @@ actor FakeAuthService: AuthRefreshing {
 
     func refreshWsToken() async -> WsTokenRefresh {
         fetchCalls += 1
+        if let refreshBarrier {
+            await refreshBarrier()
+        }
         if let nextOutcome {
             return nextOutcome
         }
@@ -68,5 +71,22 @@ actor FakeAuthService: AuthRefreshing {
         logoutPins.append(pin)
         guard await isSessionCurrent(pin) else { return }
         await logout()
+    }
+
+    /// Awaited inside ``refreshWsToken()`` before it answers, so a test
+    /// can act while a refresh is pending.
+    var refreshBarrier: (@Sendable () async -> Void)?
+
+    func setRefreshBarrier(_ barrier: (@Sendable () async -> Void)?) {
+        refreshBarrier = barrier
+    }
+
+    func requestContext(for target: RequestTarget) async -> RequestContext {
+        RequestContext(pin: currentPin, baseURL: target.clientBaseURL(), target: target)
+    }
+
+    func replayContext(for target: RequestTarget, ifCurrent pin: SessionPin) async -> RequestContext? {
+        guard await isSessionCurrent(pin) else { return nil }
+        return RequestContext(pin: pin, baseURL: target.clientBaseURL(), target: target)
     }
 }

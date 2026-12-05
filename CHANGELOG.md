@@ -18,6 +18,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   new session, and a wallet chosen during a backend switch is no longer sent to
   the new backend. Leaving a screen while its request is recovering a session
   no longer signs the user out (#256).
+- A token refresh that finishes after the live connection was closed and
+  reopened no longer closes the new connection (#256).
 
 ## [4.0.1] — 2026-12-05
 
