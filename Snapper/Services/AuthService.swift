@@ -203,12 +203,19 @@ class AuthService: ObservableObject {
         refreshTask = nil
         refreshTaskId = nil
 
+        /// Sign out locally before any `await`: the backend's cookies are
+        /// taken out of the store right here, together with the epoch
+        /// bump above that invalidates a pending restore. If the app is
+        /// terminated while the server call below is still running, the
+        /// next launch finds no refresh cookie and stays signed out. The
+        /// captured cookies are sent once more, explicitly, so the
+        /// server can still revoke the session.
         let baseURL = apiBaseURLProvider()
+        let credentials = takeAuthCookies(baseURL: baseURL)
         let task = Task<Void, Never> { @MainActor [weak self] in
             guard let self else { return }
             await DeviceRegistrationService.shared().onLogout()
-            await self.logoutFromServer(baseURL: baseURL)
-            self.clearAuthCookies(baseURL: baseURL)
+            await self.logoutFromServer(baseURL: baseURL, credentials: credentials)
             self.wsToken = nil
             self.currentUser = nil
             self.isAuthenticated = false
@@ -220,7 +227,7 @@ class AuthService: ObservableObject {
         await task.value
     }
 
-    private func logoutFromServer(baseURL: String) async {
+    private func logoutFromServer(baseURL: String, credentials: [HTTPCookie]) async {
         guard let url = URL(string: "\(baseURL)\(AppConfig.Endpoints.logout)") else {
             logger.warning("Logout aborted: invalid URL")
             return
@@ -234,6 +241,12 @@ class AuthService: ObservableObject {
         /// immutable, so set this per-URLRequest — the test session is
         /// free to override via its own configuration.
         request.timeoutInterval = 10
+        /// The store no longer holds these cookies; send the captured
+        /// ones and keep any ``Set-Cookie`` in the reply out of it.
+        request.httpShouldHandleCookies = false
+        for (field, value) in HTTPCookie.requestHeaderFields(with: credentials) {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
 
         do {
             _ = try await session.data(for: request)
@@ -246,23 +259,39 @@ class AuthService: ObservableObject {
         }
     }
 
-    /// Delete every cookie stored for the backend host, whatever the
-    /// logout request returned. If the request failed (offline,
-    /// timeout, 5xx) the server never cleared the HttpOnly
-    /// ``refresh_token``, and the next launch's ``restoreSession()``
-    /// would otherwise sign the user straight back in.
-    private func clearAuthCookies(baseURL: String) {
+    /// Remove the backend's cookies from the store and return the ones
+    /// the logout request has to carry.
+    ///
+    /// Runs before the logout request, so the sign-out holds whatever
+    /// that request returns (offline, timeout, 5xx) and even if the app
+    /// is terminated while it is in flight. Without this the HttpOnly
+    /// ``refresh_token`` would survive and the next launch's
+    /// ``restoreSession()`` would sign the user straight back in.
+    private func takeAuthCookies(baseURL: String) -> [HTTPCookie] {
         guard let host = URL(string: baseURL)?.host?.lowercased(),
               let storage = cookieStorage else {
-            return
+            return []
         }
-        for cookie in storage.cookies ?? [] {
-            let domain = cookie.domain.lowercased()
-            let trimmed = domain.hasPrefix(".") ? String(domain.dropFirst()) : domain
-            if host == trimmed || host.hasSuffix(".\(trimmed)") {
-                storage.deleteCookie(cookie)
-            }
+        let credentials = URL(string: "\(baseURL)\(AppConfig.Endpoints.logout)")
+            .flatMap { storage.cookies(for: $0) } ?? []
+        for cookie in storage.cookies ?? [] where Self.cookie(cookie, appliesTo: host) {
+            storage.deleteCookie(cookie)
         }
+        return credentials
+    }
+
+    /// Whether Foundation would send ``cookie`` to ``host``. A host-only
+    /// cookie (domain without a leading dot) belongs to exactly that
+    /// host, so signing out of `staging.example.test` keeps a host-only
+    /// `example.test` session. A domain cookie (leading dot) also
+    /// applies to every subdomain.
+    static func cookie(_ cookie: HTTPCookie, appliesTo host: String) -> Bool {
+        let domain = cookie.domain.lowercased()
+        guard domain.hasPrefix(".") else {
+            return domain == host
+        }
+        let bare = String(domain.dropFirst())
+        return host == bare || host.hasSuffix(domain)
     }
 
     /// Invalidate a cold-start restore that is still in flight. Called

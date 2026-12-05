@@ -259,6 +259,97 @@ final class AuthServiceSessionRestoreTests: XCTestCase {
         XCTAssertEqual(recorder.count, requestsBeforeRelaunch, "the relaunch must not send a refresh")
     }
 
+    /// Round 3, A(a): the sign-out is local before any `await`. While the
+    /// server call has not completed (the app could be terminated right
+    /// now), the cookies are already gone and a relaunch stays signed
+    /// out. The logout request still carries the captured session
+    /// cookie so the server can revoke it.
+    func testLogoutClearsCookiesBeforeServerCallCompletes() async {
+        let barrier = RequestBarrier()
+        useHeldRefreshSession(barrier, heldEndpoint: AppConfig.Endpoints.logout)
+        storeRefreshCookie("persisted-cookie")
+        let recorder = recorder!
+        MockURLProtocol.requestHandler = { request in
+            recorder.record(request)
+            if request.url?.path.hasSuffix(AppConfig.Endpoints.logout) == true {
+                return (Self.emptyResponse(for: request, statusCode: 204), nil)
+            }
+            return Self.refreshSuccess(for: request, wsToken: "revived-ws-token")
+        }
+        authService.currentUser = Self.signedInUser()
+        authService.isAuthenticated = true
+
+        let logout = Task { @MainActor in await self.authService.logout() }
+        await barrier.waitUntilArrived()
+
+        XCTAssertNil(refreshCookieValue(), "cookies must be cleared before the server call completes")
+        let state = appState!
+        let relaunched = AuthService(session: currentSession(), appStateProvider: { state })
+        let restored = await relaunched.restoreSession()
+        XCTAssertFalse(restored)
+        XCTAssertFalse(relaunched.isAuthenticated)
+        XCTAssertEqual(recorder.count, 0, "the relaunch must not send a refresh")
+
+        barrier.release()
+        await logout.value
+        XCTAssertEqual(recorder.paths.count, 1)
+        XCTAssertEqual(
+            recorder.cookieHeaders,
+            ["refresh_token=persisted-cookie"],
+            "the logout request still carries the captured session cookie"
+        )
+        XCTAssertNil(refreshCookieValue())
+    }
+
+    /// Round 3, A(b): signing out of `staging.example.test` removes its
+    /// own cookies and the `.example.test` domain cookie Foundation
+    /// sends to it, but keeps the host-only `example.test` session.
+    func testLogoutMatchesHostOnlyCookiesExactly() async throws {
+        MockURLProtocol.requestHandler = { _ in throw MockURLProtocol.networkError() }
+        let storage = cookieStorage!
+        for cookie in storage.cookies ?? [] {
+            storage.deleteCookie(cookie)
+        }
+        let parentSession = try XCTUnwrap(HTTPCookie(properties: [
+            .name: "refresh_token", .value: "parent", .domain: "example.test", .path: "/api/auth"
+        ]))
+        let sharedDomain = try XCTUnwrap(HTTPCookie(properties: [
+            .name: "shared", .value: "domain", .domain: ".example.test", .path: "/"
+        ]))
+        let stagingSession = try XCTUnwrap(HTTPCookie(properties: [
+            .name: "refresh_token", .value: "staging", .domain: "staging.example.test", .path: "/api/auth"
+        ]))
+        [parentSession, sharedDomain, stagingSession].forEach { storage.setCookie($0) }
+        let stagingURL = try XCTUnwrap(URL(string: "https://staging.example.test/api/auth/refresh"))
+        let sentToStaging = Set((storage.cookies(for: stagingURL) ?? []).map(\.value))
+        XCTAssertEqual(sentToStaging, ["domain", "staging"], "premise: what Foundation sends to staging")
+
+        let state = appState!
+        let service = AuthService(
+            session: currentSession(),
+            apiBaseURLProvider: { "https://staging.example.test/api" },
+            appStateProvider: { state }
+        )
+        service.currentUser = Self.signedInUser()
+        service.isAuthenticated = true
+        await service.logout()
+
+        let remaining = (storage.cookies ?? []).map { "\($0.domain)=\($0.value)" }
+        XCTAssertEqual(remaining, ["example.test=parent"])
+    }
+
+    func testCookieHostMatching() throws {
+        func cookie(_ domain: String) throws -> HTTPCookie {
+            try XCTUnwrap(HTTPCookie(properties: [.name: "c", .value: "v", .domain: domain, .path: "/"]))
+        }
+        XCTAssertTrue(AuthService.cookie(try cookie("staging.example.test"), appliesTo: "staging.example.test"))
+        XCTAssertFalse(AuthService.cookie(try cookie("example.test"), appliesTo: "staging.example.test"))
+        XCTAssertTrue(AuthService.cookie(try cookie(".example.test"), appliesTo: "staging.example.test"))
+        XCTAssertTrue(AuthService.cookie(try cookie(".example.test"), appliesTo: "example.test"))
+        XCTAssertFalse(AuthService.cookie(try cookie(".example.test"), appliesTo: "notexample.test"))
+        XCTAssertFalse(AuthService.cookie(try cookie("staging.example.test"), appliesTo: "example.test"))
+    }
+
     /// Cookies of other hosts survive a logout.
     func testLogoutKeepsCookiesOfOtherHosts() async {
         MockURLProtocol.requestHandler = { _ in throw MockURLProtocol.networkError() }
@@ -504,10 +595,15 @@ final class AuthServiceSessionRestoreTests: XCTestCase {
     /// login and logout requests are still served meanwhile.
     private func useHeldRefreshSession(
         _ barrier: RequestBarrier,
+        heldEndpoint: String = AppConfig.Endpoints.refresh,
         baseURLProvider: @escaping @MainActor () -> String = { AppConfig.apiBaseURL }
     ) {
         HeldRefreshURLProtocol.barrier = barrier
-        addTeardownBlock { HeldRefreshURLProtocol.barrier = nil }
+        HeldRefreshURLProtocol.heldEndpoint = heldEndpoint
+        addTeardownBlock {
+            HeldRefreshURLProtocol.barrier = nil
+            HeldRefreshURLProtocol.heldEndpoint = AppConfig.Endpoints.refresh
+        }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [HeldRefreshURLProtocol.self]
         let session = URLSession(configuration: configuration)
@@ -758,14 +854,22 @@ private final class RequestBarrier: @unchecked Sendable {
 private final class HeldRefreshURLProtocol: MockURLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var storedBarrier: RequestBarrier?
+    nonisolated(unsafe) private static var storedEndpoint: String?
 
     static var barrier: RequestBarrier? {
         get { lock.withLock { storedBarrier } }
         set { lock.withLock { storedBarrier = newValue } }
     }
 
+    /// Endpoint whose responses are held; the refresh endpoint unless a
+    /// test asks for another one.
+    static var heldEndpoint: String {
+        get { lock.withLock { storedEndpoint } ?? AppConfig.Endpoints.refresh }
+        set { lock.withLock { storedEndpoint = newValue } }
+    }
+
     override func startLoading() {
-        guard request.url?.path.hasSuffix(AppConfig.Endpoints.refresh) == true,
+        guard request.url?.path.hasSuffix(Self.heldEndpoint) == true,
               let barrier = Self.barrier else {
             super.startLoading()
             return
