@@ -340,15 +340,10 @@ struct HomeView: View {
                 Text(LocalizedStringKey("home.systemStatus.traderStatus"))
                     .font(.headline)
                 Spacer()
-                Text(verbatim: Self.traderStatusLabel(
-                    status.trader.status,
+                TraderStatusPill(
+                    rawStatus: status.trader.status,
                     language: appState.locale.catalogLanguage
-                ))
-                    .font(.caption)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(status.trader.status == "running" ? Color.brandGreen.opacity(0.2) : Color.brandRed.opacity(0.2))
-                    .cornerRadius(4)
+                )
             }
 
             if let strategies = status.strategies, !strategies.isEmpty {
@@ -571,5 +566,30 @@ struct HomeView_Previews: PreviewProvider {
             .environmentObject(WebSocketManager.shared)
             .environment(AppState.shared)
             .environmentObject(AuthService.shared)
+    }
+}
+
+/// Trader status pill on the Home system-status card: the localized
+/// label from ``HomeView/traderStatusLabel(_:language:)`` on a green
+/// background while running and red otherwise.
+struct TraderStatusPill: View {
+    let rawStatus: String
+    let language: CatalogLanguage
+
+    var label: String {
+        return HomeView.traderStatusLabel(rawStatus, language: language)
+    }
+
+    var isRunning: Bool {
+        return rawStatus == "running"
+    }
+
+    var body: some View {
+        Text(verbatim: label)
+            .font(.caption)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(isRunning ? Color.brandGreen.opacity(0.2) : Color.brandRed.opacity(0.2))
+            .cornerRadius(4)
     }
 }
