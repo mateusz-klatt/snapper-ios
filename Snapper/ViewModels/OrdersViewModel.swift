@@ -26,7 +26,19 @@ final class OrdersViewModel {
 
     var orders: [OrderStatus] = []
     var executions: [ExecutionRecord] = []
-    var isLoading: Bool = false
+    /// Number of ``reload(presentationID:)`` fetches still running.
+    /// Pull-to-refresh, debounced WebSocket reloads, cancel and
+    /// post-submit refreshes can overlap; counting them keeps
+    /// ``isLoading`` true until the last one finishes.
+    private(set) var inFlightReloads = 0
+
+    /// True while any orders/executions fetch is in flight. Derived
+    /// from ``inFlightReloads`` so an early finisher cannot clear it
+    /// while another fetch is still pending, which would flash the
+    /// empty state over a list that is about to fill.
+    var isLoading: Bool {
+        return inFlightReloads > 0
+    }
     var errorMessage: String?
     var submitError: String?
     private(set) var newOrderPresentation: NewOrderPresentation?
@@ -121,6 +133,15 @@ final class OrdersViewModel {
         )
     }
 
+    /// Whether ``segment`` has no rows for the current wallet scope.
+    func isSegmentEmpty(_ segment: OrdersSegment) -> Bool {
+        switch segment {
+        case .open: return filteredOpen.isEmpty
+        case .recent: return filteredRecent.isEmpty
+        case .fills: return filteredFills.isEmpty
+        }
+    }
+
     /// Unique exchange identifiers derived from the orders +
     /// executions already loaded. Powers `NewOrderSheet`'s exchange
     /// picker bootstrap when the user has no other venue catalog
@@ -174,13 +195,17 @@ final class OrdersViewModel {
     }
 
     func load() async {
-        isLoading = true
-        defer { isLoading = false }
         _ = await reload(presentationID: nil)
     }
 
     /// Fetch first, then publish only while the submitting presentation still owns the result.
+    ///
+    /// The one fetch path for every caller (initial load, pull-to-refresh,
+    /// WebSocket reload, cancel and post-submit refresh), so each one
+    /// counts toward ``isLoading`` for exactly as long as it runs.
     private func reload(presentationID: UUID?) async -> Bool {
+        inFlightReloads += 1
+        defer { inFlightReloads -= 1 }
         async let ordersResult = api.fetchOrders()
         async let executionsResult = api.fetchExecutions()
 
@@ -314,5 +339,21 @@ final class OrdersViewModel {
         activeSegmentIsEmpty: Bool
     ) -> Bool {
         return isLoading && activeSegmentIsEmpty
+    }
+
+    /// Decision helper for the per-segment empty state. Shown once a
+    /// load has settled with no rows in the active segment, so the user
+    /// sees "No open orders" (or the Recent / Fills equivalent) instead
+    /// of a blank list. Suppressed while loading, where the "Loading…"
+    /// placeholder owns the space, and while the load-error banner is
+    /// up, so an empty list after a failure is not reported as "no
+    /// orders".
+    static func shouldShowEmptyState(
+        isLoading: Bool,
+        errorMessage: String?,
+        activeSegmentIsEmpty: Bool
+    ) -> Bool {
+        guard activeSegmentIsEmpty, !isLoading else { return false }
+        return !shouldShowLoadError(errorMessage: errorMessage, isLoading: isLoading)
     }
 }

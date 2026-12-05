@@ -13,10 +13,10 @@ import SwiftUI
 /// `APIClient.fetchWallets`; on success, falls through to the first
 /// wallet when the user has not yet picked one (first-launch UX).
 ///
-/// Paper wallets are tagged ``(paper)`` after the label so the user
-/// cannot confuse a paper-mode session with a live one — backend
-/// disambiguation is ``(label, is_paper)``-keyed and the UI mirrors
-/// that exactly.
+/// Every wallet renders as ``<label> · <Mode>`` (for example
+/// "paper · Paper") so the user cannot confuse a paper-mode session
+/// with a live one — backend disambiguation is
+/// ``(label, is_paper)``-keyed and the UI mirrors that exactly.
 struct WalletPicker: View {
 
     @Environment(AppState.self) private var appState

@@ -8,6 +8,11 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The trader status on Home shows a translated label, such as "Running" or
+  "Stopped", instead of the raw value `not_running` (#253).
+- An empty Orders tab now says so: Open shows "No open orders", Recent shows
+  "No recent orders" and Fills shows "No fills", instead of a blank area. The
+  "+" button for a new order stays in the toolbar (#254).
 - Signing out and back in while a session refresh was still running no longer
   signs the new session out again when that old refresh finishes, whether it
   succeeded or failed (#256).
@@ -20,6 +25,12 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   no longer signs the user out (#256).
 - A token refresh that finishes after the live connection was closed and
   reopened no longer closes the new connection (#256).
+
+### Changed
+
+- The wallet picker shows each wallet as "name · Mode", for example
+  "paper · Paper" or "main · Live", instead of "paper (paper)". This matches
+  Android (#255).
 
 ## [4.0.1] — 2026-12-05
 

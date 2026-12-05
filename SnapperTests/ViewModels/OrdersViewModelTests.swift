@@ -408,7 +408,7 @@ final class OrdersViewModelTests: XCTestCase {
         viewModel.executions = [makeExecution(publicId: "current-B-execution")]
         viewModel.errorMessage = "Current B load error"
         viewModel.submitError = "Current B submit error"
-        viewModel.isLoading = true
+        XCTAssertTrue(viewModel.isLoading, "A's suspended reload is still in flight")
         await gate.release()
         let result = await pending.value
         XCTAssertFalse(result)
@@ -417,7 +417,7 @@ final class OrdersViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.executions.map(\.publicId), ["current-B-execution"])
         XCTAssertEqual(viewModel.errorMessage, "Current B load error")
         XCTAssertEqual(viewModel.submitError, "Current B submit error")
-        XCTAssertTrue(viewModel.isLoading)
+        XCTAssertFalse(viewModel.isLoading, "No fetch remains in flight once A's reload settles")
     }
 
     /// Given A's callbacks are retained after B replaces it, when A tries to submit
@@ -530,6 +530,136 @@ final class OrdersViewModelTests: XCTestCase {
         XCTAssertEqual(fills.count, 2)
         XCTAssertTrue(fills.contains { $0.publicId == "exec-A" })
         XCTAssertTrue(fills.contains { $0.publicId == "exec-system" })
+    }
+
+    /// Every segment starts empty, so the view shows its empty state.
+    func testIsSegmentEmptyWithNoData() {
+        let viewModel = makeViewModel()
+        for segment in OrdersSegment.allCases {
+            XCTAssertTrue(viewModel.isSegmentEmpty(segment), "\(segment) must start empty")
+        }
+    }
+
+    /// A filled order lands in Recent but not Open, so Open stays empty
+    /// and keeps its "No open orders" state.
+    func testIsSegmentEmptyTracksEachSegment() {
+        let viewModel = makeViewModel()
+        viewModel.orders = [makeOrder(publicId: "ord-filled", status: "filled")]
+        XCTAssertTrue(viewModel.isSegmentEmpty(.open))
+        XCTAssertFalse(viewModel.isSegmentEmpty(.recent))
+        XCTAssertTrue(viewModel.isSegmentEmpty(.fills))
+
+        viewModel.orders = [makeOrder(publicId: "ord-open", status: "open")]
+        viewModel.executions = [makeExecution(publicId: "exec-1")]
+        XCTAssertFalse(viewModel.isSegmentEmpty(.open))
+        XCTAssertFalse(viewModel.isSegmentEmpty(.fills))
+    }
+
+    /// Wallet scoping applies: rows owned by another wallet do not count.
+    func testIsSegmentEmptyRespectsWalletScope() {
+        let viewModel = makeViewModel()
+        appState.selectedWalletPublicId = "w-A"
+        viewModel.orders = [makeOrder(publicId: "ord-B", status: "open", walletPublicId: "w-B")]
+        viewModel.executions = [makeExecution(publicId: "exec-B", walletPublicId: "w-B")]
+        XCTAssertTrue(viewModel.isSegmentEmpty(.open))
+        XCTAssertTrue(viewModel.isSegmentEmpty(.recent))
+        XCTAssertTrue(viewModel.isSegmentEmpty(.fills))
+    }
+
+    /// Shows whether the Open segment's empty state would render now.
+    private func emptyStateVisible(_ viewModel: OrdersViewModel) -> Bool {
+        return OrdersViewModel.shouldShowEmptyState(
+            isLoading: viewModel.isLoading,
+            errorMessage: viewModel.errorMessage,
+            activeSegmentIsEmpty: viewModel.isSegmentEmpty(.open)
+        )
+    }
+
+    /// Given one reload is held pending, when a second overlapping reload
+    /// (pull-to-refresh over a WebSocket reload) returns empty first, then
+    /// loading stays on and the empty state stays hidden until the pending
+    /// fetch finishes too.
+    func testOverlappingReloadKeepsEmptyStateHiddenUntilAllFetchesFinish() async {
+        let viewModel = makeViewModel()
+        let gate = OrdersSubmissionGate()
+        let calls = OrdersLiveReloadCallCounter()
+        let order = makeOrder(publicId: "ord-late", status: "open")
+        mockAPI.fetchOrdersHandler = {
+            if await calls.next() == 1 {
+                await gate.markStartedAndWait()
+                return [order]
+            }
+            return []
+        }
+        mockAPI.fetchExecutionsHandler = { [] }
+
+        let pending = Task { await viewModel.load() }
+        await gate.awaitStarted()
+        XCTAssertTrue(viewModel.isLoading)
+
+        await viewModel.load()
+        XCTAssertTrue(viewModel.orders.isEmpty, "The fast reload published its empty result")
+        XCTAssertTrue(viewModel.isLoading, "The held reload is still in flight")
+        XCTAssertFalse(emptyStateVisible(viewModel), "Empty state must wait for the pending fetch")
+
+        await gate.release()
+        await pending.value
+        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertEqual(viewModel.inFlightReloads, 0)
+        XCTAssertFalse(viewModel.isSegmentEmpty(.open))
+        XCTAssertFalse(emptyStateVisible(viewModel))
+    }
+
+    /// When every overlapping reload comes back empty, the empty state
+    /// appears only after the last one settles.
+    func testOverlappingEmptyReloadsShowEmptyStateAfterLastFinishes() async {
+        let viewModel = makeViewModel()
+        let gate = OrdersSubmissionGate()
+        let calls = OrdersLiveReloadCallCounter()
+        mockAPI.fetchOrdersHandler = {
+            if await calls.next() == 1 {
+                await gate.markStartedAndWait()
+            }
+            return []
+        }
+        mockAPI.fetchExecutionsHandler = { [] }
+
+        let pending = Task { await viewModel.load() }
+        await gate.awaitStarted()
+        await viewModel.load()
+        XCTAssertFalse(emptyStateVisible(viewModel))
+
+        await gate.release()
+        await pending.value
+        XCTAssertTrue(emptyStateVisible(viewModel))
+    }
+
+    /// The post-submit refresh goes through the same in-flight tracking, so
+    /// an empty list does not show "No open orders" while it runs.
+    func testPostSubmitReloadHidesEmptyStateWhileFetching() async throws {
+        let viewModel = makeViewModel()
+        let presentation = try beginNewOrder(on: viewModel)
+        let plan = makeExecutionPlan()
+        let gate = OrdersSubmissionGate()
+        mockAPI.createOrderHandler = { _ in plan }
+        mockAPI.fetchOrdersHandler = {
+            await gate.markStartedAndWait()
+            return []
+        }
+        mockAPI.fetchExecutionsHandler = { [] }
+
+        let pending = Task {
+            await viewModel.submitNewOrder(body: makeOrderBody(), presentationID: presentation.id)
+        }
+        await gate.awaitStarted()
+        XCTAssertTrue(viewModel.isLoading, "Post-submit reload must count as loading")
+        XCTAssertFalse(emptyStateVisible(viewModel))
+
+        await gate.release()
+        let result = await pending.value
+        XCTAssertTrue(result)
+        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertTrue(emptyStateVisible(viewModel))
     }
 
     func testDerivedExchangesUniquesAndPreservesOrder() {
@@ -703,6 +833,12 @@ final class OrdersViewModelTests: XCTestCase {
 private actor OrdersLiveReloadCallCounter {
     var value: Int = 0
     func increment() { value += 1 }
+
+    /// Count this call and return its 1-based ordinal.
+    func next() -> Int {
+        value += 1
+        return value
+    }
 }
 
 /// Deterministic API suspension that deliberately ignores caller cancellation.

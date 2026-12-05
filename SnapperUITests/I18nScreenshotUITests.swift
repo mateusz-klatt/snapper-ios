@@ -625,7 +625,7 @@ final class I18nScreenshotUITests: XCTestCase {
                 app.navigationBars["Home"].waitForExistence(timeout: 20),
                 "\(role) did not reach Home after login"
             )
-            selectWallet(app: app, role: role, displayName: "paper (paper)")
+            selectWallet(app: app, role: role, displayName: "paper · Paper")
             attach(code: "us", screen: "uat-\(role)-01-home")
 
             let homeScroll = app.scrollViews.firstMatch

@@ -191,12 +191,22 @@ final class WalletPickerViewModel {
         return wallets.isEmpty
     }
 
+    /// Display name for a wallet in the picker chip and menu rows:
+    /// ``<label> · <Mode>``, for example "paper · Paper" or
+    /// "firm · Live". The mode is the localized wallet mode label, so
+    /// a paper session cannot be mistaken for a live one; the backend
+    /// keys wallets on ``(label, is_paper)`` and the UI mirrors that.
+    /// Android renders the same format.
     static func walletDisplayName(
         _ wallet: WalletInfo,
         language: CatalogLanguage = .en
     ) -> String {
-        guard wallet.isPaper else { return wallet.label }
-        let template = LocaleStrings.localized("wallet.picker.paperLabel", in: language)
-        return String(format: template, locale: Locale(identifier: language.rawValue), wallet.label)
+        return "\(wallet.label) · \(walletModeLabel(isPaper: wallet.isPaper, language: language))"
+    }
+
+    /// Localized wallet mode label ("Paper" or "Live").
+    static func walletModeLabel(isPaper: Bool, language: CatalogLanguage = .en) -> String {
+        let key = isPaper ? "wallet.mode.paper" : "wallet.mode.live"
+        return LocaleStrings.localized(key, in: language)
     }
 }
