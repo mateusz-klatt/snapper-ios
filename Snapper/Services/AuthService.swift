@@ -122,6 +122,7 @@ class AuthService: ObservableObject {
                 decoder.dateDecodingStrategy = .iso8601
                 let loginResponse = try decoder.decode(LoginResponse.self, from: data)
                 currentUser = loginResponse.payload.user
+                appStateProvider().resetWalletsForSessionChange()
                 self.error = nil
                 /// Persist the locale BEFORE flipping ``isAuthenticated``.
                 /// Flipping the @Published bool triggers the root view's
@@ -217,6 +218,7 @@ class AuthService: ObservableObject {
             self.wsToken = nil
             self.currentUser = nil
             self.isAuthenticated = false
+            self.appStateProvider().resetWalletsForSessionChange()
             self.isLoggingOut = false
             self.logoutTask = nil
         }
@@ -462,6 +464,7 @@ class AuthService: ObservableObject {
 
     func selectActiveWallet(_ publicId: String) async -> Bool {
         guard !isLoggingOut, currentUser != nil else { return false }
+        guard !appStateProvider().rejectedWalletIds.contains(publicId) else { return false }
         if currentUser?.activeWalletPublicId == publicId {
             return true
         }
@@ -505,6 +508,15 @@ class AuthService: ObservableObject {
         guard refreshGeneration == generation,
               !isLoggingOut,
               currentUser != nil else {
+            return .rejected
+        }
+
+        /// A wallet the backend already rejected in this session is
+        /// never sent as a hint again. Only wallet selection sends a
+        /// hint, and it reads just the refreshed data, so the refusal is
+        /// reported as ``RefreshAttempt/rejected`` without a request.
+        if let requestedWalletId = payload?.activeWalletPublicId,
+           appStateProvider().rejectedWalletIds.contains(requestedWalletId) {
             return .rejected
         }
 
@@ -686,8 +698,11 @@ extension AuthService {
     /// nothing about the session itself, so the persisted selection is
     /// cleared and the refresh is retried exactly once without a hint.
     /// The retry carries no hint, so it can never take this path again.
-    /// A failed retry (for example a 401) returns `nil`, and callers
-    /// handle it exactly as they handle any failed refresh today.
+    /// It reuses the caller's ``RefreshPin``, so a pinned restore retries
+    /// against the same backend under the same session fence. A failed
+    /// retry returns its typed ``RefreshAttempt`` (for example
+    /// ``RefreshAttempt/rejected`` on a 401), and callers handle it
+    /// exactly as they handle any failed refresh.
     private func retryWithoutRejectedHint(
         _ rejectedWalletId: String,
         pin: RefreshPin?
@@ -698,6 +713,9 @@ extension AuthService {
         if appState.selectedWalletPublicId == rejectedWalletId {
             appState.selectedWalletPublicId = nil
         }
+        /// Record the rejection for the rest of the session so the wallet
+        /// stays out of the cache and is never sent as a hint again.
+        appState.evictWallet(rejectedWalletId)
         return await performRefresh(payload: nil, pin: pin)
     }
 
@@ -766,3 +784,9 @@ struct ErrorResponse: Codable {
 }
 
 extension AuthService: AuthRefreshing {}
+
+extension AuthService: WalletScopeSelecting {
+    var hasActiveWalletSession: Bool {
+        return !isLoggingOut && currentUser != nil
+    }
+}

@@ -113,7 +113,7 @@ final class PositionsViewTests: XCTestCase {
         }
         api.fetchPositionsHandler = { stale + fresh }
         api.fetchOrdersHandler = { [] }
-        api.fetchWalletsHandler = { [] }
+        api.fetchWalletsHandler = { throw APIError.httpError(503) }
         let appState = try makeAppState(api: api)
         appState.selectedWalletPublicId = "wallet-a"
         let root = try host(HomeView(), appState: appState)
@@ -148,7 +148,7 @@ final class PositionsViewTests: XCTestCase {
         let initialPositions = [staleCandidate, fresh, otherWallet]
         let refreshedPositions = [candidate(markStale: false), fresh, otherWallet]
         api.fetchPositionsHandler = { initialPositions }
-        api.fetchWalletsHandler = { [] }
+        api.fetchWalletsHandler = { throw APIError.httpError(503) }
         let appState = try makeAppState(api: api)
         appState.selectedWalletPublicId = "wallet-a"
 
