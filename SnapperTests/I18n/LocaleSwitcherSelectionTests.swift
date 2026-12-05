@@ -19,13 +19,27 @@ final class LocaleSwitcherSelectionTests: XCTestCase {
         return defaults
     }
 
+    func testInitialSelectionFollowsSystemLanguageOrUsesUSFallback() {
+        let cases: [(String, AppLocale)] = [("pl-PL", .pl), ("eo", .us)]
+        for (language, expected) in cases {
+            let state = AppState(
+                userDefaults: makeIsolatedDefaults(),
+                preferredLanguagesProvider: { [language] }
+            )
+            let selected = LocaleSwitcherFocus.rows.joined().filter {
+                LocaleSwitcherStyling.isSelected(code: $0, current: state.locale)
+            }
+            XCTAssertEqual(selected, [expected], language)
+        }
+    }
+
     func testSelectingPLPersistsToDefaults() {
         let defaults = makeIsolatedDefaults()
         let state = AppState(
             userDefaults: defaults,
             preferredLanguagesProvider: { [] }
         )
-        XCTAssertEqual(state.locale, .ie)
+        XCTAssertEqual(state.locale, .us)
         state.locale = .pl
         XCTAssertEqual(defaults.string(forKey: Self.localeKey), "pl")
     }
