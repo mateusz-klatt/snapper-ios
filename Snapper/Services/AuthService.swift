@@ -25,7 +25,7 @@ class AuthService: ObservableObject {
     /// each receive a 401 would each call ``fetchFreshWsToken()`` ->
     /// stampede of refresh requests + race-y double logout when the
     /// refresh itself returns 401.
-    private var refreshTask: Task<RefreshData?, Never>?
+    private var refreshTask: Task<RefreshAttempt, Never>?
     private var refreshTaskId: UInt64?
     private var nextRefreshTaskId: UInt64 = 0
     /// Invalidates refresh work that belongs to a session being torn
@@ -35,6 +35,15 @@ class AuthService: ObservableObject {
     private var refreshGeneration: UInt64 = 0
     private var isLoggingOut = false
     private var logoutTask: Task<Void, Never>?
+    /// Single-flight slot for ``restoreSession()`` so a repeated
+    /// cold-start trigger cannot redeem the one-use refresh cookie twice.
+    private var restoreTask: Task<Bool, Never>?
+    /// Advanced at the start of every ``login(username:password:)`` and
+    /// ``logout()``. A cold-start restore captures it before its request
+    /// and commits neither cookies nor session state once it moved, so a
+    /// late restore response cannot overwrite a newer login or revive a
+    /// session the user has just signed out of.
+    private var sessionEpoch: UInt64 = 0
 
     private let appStateProvider: @Sendable @MainActor () -> AppState
 
@@ -63,6 +72,7 @@ class AuthService: ObservableObject {
     }
 
     func login(username: String, password: String) async {
+        sessionEpoch &+= 1
         guard let url = URL(string: "\(apiBaseURLProvider())\(AppConfig.Endpoints.login)") else {
             error = .invalidURL
             return
@@ -180,6 +190,7 @@ class AuthService: ObservableObject {
 
         isLoggingOut = true
         refreshGeneration &+= 1
+        sessionEpoch &+= 1
 
         /// Cancel any in-flight refresh BEFORE tearing down local
         /// session state — without this, ``performRefresh()`` can
@@ -192,10 +203,19 @@ class AuthService: ObservableObject {
         refreshTask = nil
         refreshTaskId = nil
 
+        /// Sign out locally before any `await`: the backend's cookies are
+        /// taken out of the store right here, together with the epoch
+        /// bump above that invalidates a pending restore. If the app is
+        /// terminated while the server call below is still running, the
+        /// next launch finds no refresh cookie and stays signed out. The
+        /// captured cookies are sent once more, explicitly, so the
+        /// server can still revoke the session.
+        let baseURL = apiBaseURLProvider()
+        let credentials = takeAuthCookies(baseURL: baseURL)
         let task = Task<Void, Never> { @MainActor [weak self] in
             guard let self else { return }
             await DeviceRegistrationService.shared().onLogout()
-            await self.logoutFromServer()
+            await self.logoutFromServer(baseURL: baseURL, credentials: credentials)
             self.wsToken = nil
             self.currentUser = nil
             self.isAuthenticated = false
@@ -207,8 +227,8 @@ class AuthService: ObservableObject {
         await task.value
     }
 
-    private func logoutFromServer() async {
-        guard let url = URL(string: "\(apiBaseURLProvider())\(AppConfig.Endpoints.logout)") else {
+    private func logoutFromServer(baseURL: String, credentials: [HTTPCookie]) async {
+        guard let url = URL(string: "\(baseURL)\(AppConfig.Endpoints.logout)") else {
             logger.warning("Logout aborted: invalid URL")
             return
         }
@@ -221,6 +241,12 @@ class AuthService: ObservableObject {
         /// immutable, so set this per-URLRequest — the test session is
         /// free to override via its own configuration.
         request.timeoutInterval = 10
+        /// The store no longer holds these cookies; send the captured
+        /// ones and keep any ``Set-Cookie`` in the reply out of it.
+        request.httpShouldHandleCookies = false
+        for (field, value) in HTTPCookie.requestHeaderFields(with: credentials) {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
 
         do {
             _ = try await session.data(for: request)
@@ -232,6 +258,148 @@ class AuthService: ObservableObject {
             logger.warning("Server-side logout failed (local state still cleared): \(error.localizedDescription, privacy: .public)")
         }
     }
+
+    /// Remove the backend's cookies from the store and return the ones
+    /// the logout request has to carry.
+    ///
+    /// Runs before the logout request, so the sign-out holds whatever
+    /// that request returns (offline, timeout, 5xx) and even if the app
+    /// is terminated while it is in flight. Without this the HttpOnly
+    /// ``refresh_token`` would survive and the next launch's
+    /// ``restoreSession()`` would sign the user straight back in.
+    private func takeAuthCookies(baseURL: String) -> [HTTPCookie] {
+        guard let host = URL(string: baseURL)?.host?.lowercased(),
+              let storage = cookieStorage else {
+            return []
+        }
+        let credentials = URL(string: "\(baseURL)\(AppConfig.Endpoints.logout)")
+            .flatMap { storage.cookies(for: $0) } ?? []
+        for cookie in storage.cookies ?? [] where Self.cookie(cookie, appliesTo: host) {
+            storage.deleteCookie(cookie)
+        }
+        return credentials
+    }
+
+    /// Whether Foundation would send ``cookie`` to ``host``. A host-only
+    /// cookie (domain without a leading dot) belongs to exactly that
+    /// host, so signing out of `staging.example.test` keeps a host-only
+    /// `example.test` session. A domain cookie (leading dot) also
+    /// applies to every subdomain.
+    static func cookie(_ cookie: HTTPCookie, appliesTo host: String) -> Bool {
+        let domain = cookie.domain.lowercased()
+        guard domain.hasPrefix(".") else {
+            return domain == host
+        }
+        let bare = String(domain.dropFirst())
+        return host == bare || host.hasSuffix(domain)
+    }
+
+    /// Invalidate a cold-start restore that is still in flight. Called
+    /// when the user changes the backend on the login screen, so a
+    /// late response from the previous backend is never applied.
+    func invalidatePendingRestore() {
+        sessionEpoch &+= 1
+    }
+
+    /// Restore the previous session on a cold start.
+    ///
+    /// The backend keeps the session in an HttpOnly ``refresh_token``
+    /// cookie with a seven-day ``Max-Age``, which ``HTTPCookieStorage``
+    /// persists across app launches. ``isAuthenticated`` and
+    /// ``currentUser`` live only in memory, so without this call every
+    /// relaunch routed to ``LoginView`` and never sent the cookie back.
+    /// A successful ``/auth/refresh`` re-establishes the user, the
+    /// active wallet scope and the WebSocket token. Any failure (no
+    /// cookie, expired or revoked session, offline) leaves the app
+    /// signed out so the login screen is shown; the persisted cookie is
+    /// never deleted here, so an offline launch can still be restored
+    /// later or by the next launch.
+    ///
+    /// The persisted wallet selection is sent as the refresh hint, so
+    /// the restored scope matches what the wallet picker shows. A stale
+    /// hint goes through the same wallet-not-found recovery as every
+    /// other refresh: the selection is cleared and the request retried
+    /// once without a hint.
+    ///
+    /// The request runs pinned (see ``performRefresh(payload:pin:)``):
+    /// it and its wallet-hint retry go to the backend that was current
+    /// when the restore started. When a login or logout starts, or the
+    /// backend changes, while it is in flight, its ``Set-Cookie``
+    /// headers are dropped and its result is discarded.
+    ///
+    /// Without a stored ``refresh_token`` for that backend no request is
+    /// sent at all; ``logout()`` deletes it, so a sign-out stays in
+    /// effect across relaunches even when the logout request failed.
+    ///
+    /// Device registration is started after the call returns, so the
+    /// launch placeholder never waits on it.
+    ///
+    /// Returns whether the app is authenticated when the call ends.
+    @discardableResult
+    func restoreSession() async -> Bool {
+        if let restoreTask {
+            return await restoreTask.value
+        }
+        guard !isAuthenticated, currentUser == nil, !isLoggingOut else {
+            return isAuthenticated
+        }
+        let epoch = sessionEpoch
+        let baseURL = apiBaseURLProvider()
+        guard hasStoredRefreshCookie(baseURL: baseURL) else {
+            logger.info("Cold-start session restore: no stored session, showing login")
+            return false
+        }
+        let hint = appStateProvider().selectedWalletPublicId.map {
+            RefreshTokenPayload(activeWalletPublicId: $0, clearActiveWallet: nil)
+        }
+        let task = Task<Bool, Never> { @MainActor [weak self] in
+            guard let self else { return false }
+            defer { self.restoreTask = nil }
+            let pin = RefreshPin(baseURL: baseURL) { [weak self] in
+                self?.restoreStillOwnsSession(epoch, baseURL: baseURL) ?? false
+            }
+            guard let restored = await self.performRefresh(payload: hint, pin: pin).data else {
+                self.logger.info("Cold-start session restore: no valid session, showing login")
+                return self.isAuthenticated
+            }
+            guard self.restoreStillOwnsSession(epoch, baseURL: baseURL) else {
+                return self.isAuthenticated
+            }
+            self.wsToken = restored.wsToken
+            self.currentUser = restored.user
+            self.error = nil
+            self.isAuthenticated = true
+            self.logger.info("Cold-start session restore succeeded")
+            let canRegister = self.hasPermission(.manageSelfAccount)
+            Task { @MainActor in
+                await DeviceRegistrationService.shared().onLogin(canRegister: canRegister)
+            }
+            return true
+        }
+        restoreTask = task
+        return await task.value
+    }
+
+    /// True while no login, logout or backend change has happened since
+    /// the restore captured ``epoch`` and ``baseURL``, and no session
+    /// has been established meanwhile.
+    private func restoreStillOwnsSession(_ epoch: UInt64, baseURL: String) -> Bool {
+        sessionEpoch == epoch
+            && apiBaseURLProvider() == baseURL
+            && !isLoggingOut
+            && !isAuthenticated
+            && currentUser == nil
+    }
+
+    private func hasStoredRefreshCookie(baseURL: String) -> Bool {
+        guard let url = URL(string: "\(baseURL)\(AppConfig.Endpoints.refresh)"),
+              let cookies = cookieStorage?.cookies(for: url) else {
+            return false
+        }
+        return cookies.contains { $0.name == Self.refreshCookieName }
+    }
+
+    private static let refreshCookieName = "refresh_token"
 
     func hasPermission(_ permission: Permission) -> Bool {
         guard let user = currentUser else { return false }
@@ -303,8 +471,15 @@ class AuthService: ObservableObject {
     }
 
     private func refresh(payload: RefreshTokenPayload? = nil) async -> RefreshData? {
+        await rotate(payload: payload).data
+    }
+
+    /// Single-flight session rotation behind ``refresh(payload:)``.
+    /// Work that belongs to a torn-down session reports ``.rejected``,
+    /// matching what callers did before with a `nil` refresh.
+    private func rotate(payload: RefreshTokenPayload?) async -> RefreshAttempt {
         let generation = refreshGeneration
-        guard !isLoggingOut, currentUser != nil else { return nil }
+        guard !isLoggingOut, currentUser != nil else { return .rejected }
 
         /// Payload callers that need a different wallet scope wait for
         /// every already-running rotation before taking ownership of
@@ -315,9 +490,9 @@ class AuthService: ObservableObject {
         while let existing = refreshTask {
             let fresh = await existing.value
             guard refreshGeneration == generation, !isLoggingOut else {
-                return nil
+                return .rejected
             }
-            if refreshResult(fresh, satisfies: payload) {
+            if refreshResult(fresh.data, satisfies: payload) {
                 return fresh
             }
         }
@@ -325,20 +500,22 @@ class AuthService: ObservableObject {
         guard refreshGeneration == generation,
               !isLoggingOut,
               currentUser != nil else {
-            return nil
+            return .rejected
         }
 
         /// A wallet the backend already rejected in this session is
-        /// never sent as a hint again.
+        /// never sent as a hint again. Only wallet selection sends a
+        /// hint, and it reads just the refreshed data, so the refusal is
+        /// reported as ``RefreshAttempt/rejected`` without a request.
         if let requestedWalletId = payload?.activeWalletPublicId,
            appStateProvider().rejectedWalletIds.contains(requestedWalletId) {
-            return nil
+            return .rejected
         }
 
         nextRefreshTaskId &+= 1
         let taskId = nextRefreshTaskId
-        let task = Task<RefreshData?, Never> { @MainActor [weak self] in
-            guard let self else { return nil }
+        let task = Task<RefreshAttempt, Never> { @MainActor [weak self] in
+            guard let self else { return .rejected }
             defer {
                 /// A cancelled task may finish after a new session has
                 /// started. Clear only the exact slot this task owns so
@@ -353,9 +530,9 @@ class AuthService: ObservableObject {
                   self.refreshGeneration == generation,
                   !self.isLoggingOut,
                   self.currentUser != nil else {
-                return nil
+                return .rejected
             }
-            let freshToken = await self.performRefresh(payload: payload)
+            let attempt = await self.performRefresh(payload: payload)
             /// Bail out before the slot write if logout cancelled
             /// the task while the refresh was in flight — applying
             /// a freshly-minted token to a torn-down session would
@@ -364,9 +541,9 @@ class AuthService: ObservableObject {
             if Task.isCancelled ||
                 self.refreshGeneration != generation ||
                 self.isLoggingOut {
-                return nil
+                return .rejected
             }
-            if let freshToken {
+            if let freshToken = attempt.data {
                 self.wsToken = freshToken.wsToken
                 self.currentUser = freshToken.user
                 await DeviceRegistrationService.shared().updatePermission(
@@ -375,10 +552,10 @@ class AuthService: ObservableObject {
                 guard !Task.isCancelled,
                       self.refreshGeneration == generation,
                       !self.isLoggingOut else {
-                    return nil
+                    return .rejected
                 }
             }
-            return freshToken
+            return attempt
         }
         refreshTask = task
         refreshTaskId = taskId
@@ -407,8 +584,62 @@ class AuthService: ObservableObject {
     /// Bare refresh request — callers go through ``refresh(payload:)``
     /// so concurrent session rotations coalesce. The slot owner writes
     /// refreshed session state only after its cancellation check.
-    private func performRefresh(payload: RefreshTokenPayload?) async -> RefreshData? {
-        guard let url = URL(string: "\(apiBaseURLProvider())\(AppConfig.Endpoints.refresh)") else {
+    ///
+    /// With a ``pin`` the request goes to the pinned backend and
+    /// handles cookies itself: it sends the stored cookies explicitly
+    /// and stores the response's ``Set-Cookie`` headers only if the pin
+    /// still owns the session once the response has arrived. URLSession's
+    /// automatic handling would write a late response's cookies before
+    /// any app code could check whether the request still owns the
+    /// session.
+    private func performRefresh(
+        payload: RefreshTokenPayload?,
+        pin: RefreshPin? = nil
+    ) async -> RefreshAttempt {
+        let baseURL = pin?.baseURL ?? apiBaseURLProvider()
+        guard var request = makeRefreshRequest(payload: payload, baseURL: baseURL) else {
+            return .rejected
+        }
+        if pin != nil {
+            attachStoredCookies(to: &request)
+        }
+
+        do {
+            let (data, response) = try await session.data(for: request)
+
+            guard let httpResponse = response as? HTTPURLResponse else {
+                return .unavailable
+            }
+            if let pin {
+                guard pin.stillOwnsSession() else {
+                    logger.info("Discarding a refresh response that a login or logout superseded")
+                    return .rejected
+                }
+                storeCookies(from: httpResponse)
+            }
+
+            if httpResponse.statusCode == 404,
+               let rejectedWalletId = payload?.activeWalletPublicId,
+               Self.isWalletNotVisible(data) {
+                return await retryWithoutRejectedHint(rejectedWalletId, pin: pin)
+            }
+
+            guard httpResponse.statusCode == 200 else {
+                return Self.isSessionRejection(httpResponse.statusCode) ? .rejected : .unavailable
+            }
+
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            let refreshResponse = try decoder.decode(RefreshResponse.self, from: data)
+            return .refreshed(refreshResponse.payload)
+        } catch {
+            logger.error("Failed to fetch fresh ws_token: \(error)")
+            return .unavailable
+        }
+    }
+
+    private func makeRefreshRequest(payload: RefreshTokenPayload?, baseURL: String) -> URLRequest? {
+        guard let url = URL(string: "\(baseURL)\(AppConfig.Endpoints.refresh)") else {
             return nil
         }
 
@@ -437,32 +668,7 @@ class AuthService: ObservableObject {
         /// rationale. Refresh payload is small, so 10s is generous for
         /// real networks; a legitimate hang means the network is dead.
         request.timeoutInterval = 10
-
-        do {
-            let (data, response) = try await session.data(for: request)
-
-            guard let httpResponse = response as? HTTPURLResponse else {
-                return nil
-            }
-
-            if httpResponse.statusCode == 404,
-               let rejectedWalletId = payload?.activeWalletPublicId,
-               Self.isWalletNotVisible(data) {
-                return await retryWithoutRejectedHint(rejectedWalletId)
-            }
-
-            guard httpResponse.statusCode == 200 else {
-                return nil
-            }
-
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            let refreshResponse = try decoder.decode(RefreshResponse.self, from: data)
-            return refreshResponse.payload
-        } catch {
-            logger.error("Failed to fetch fresh ws_token: \(error)")
-            return nil
-        }
+        return request
     }
 }
 
@@ -484,10 +690,16 @@ extension AuthService {
     /// nothing about the session itself, so the persisted selection is
     /// cleared and the refresh is retried exactly once without a hint.
     /// The retry carries no hint, so it can never take this path again.
-    /// A failed retry (for example a 401) returns `nil`, and callers
-    /// handle it exactly as they handle any failed refresh today.
-    private func retryWithoutRejectedHint(_ rejectedWalletId: String) async -> RefreshData? {
-        guard !Task.isCancelled, !isLoggingOut else { return nil }
+    /// It reuses the caller's ``RefreshPin``, so a pinned restore retries
+    /// against the same backend under the same session fence. A failed
+    /// retry returns its typed ``RefreshAttempt`` (for example
+    /// ``RefreshAttempt/rejected`` on a 401), and callers handle it
+    /// exactly as they handle any failed refresh.
+    private func retryWithoutRejectedHint(
+        _ rejectedWalletId: String,
+        pin: RefreshPin?
+    ) async -> RefreshAttempt {
+        guard !Task.isCancelled, !isLoggingOut else { return .rejected }
         logger.warning("Refresh rejected an invisible wallet hint; clearing the selection and retrying without a hint")
         let appState = appStateProvider()
         if appState.selectedWalletPublicId == rejectedWalletId {
@@ -496,7 +708,66 @@ extension AuthService {
         /// Record the rejection for the rest of the session so the wallet
         /// stays out of the cache and is never sent as a hint again.
         appState.evictWallet(rejectedWalletId)
-        return await performRefresh(payload: nil)
+        return await performRefresh(payload: nil, pin: pin)
+    }
+
+    /// Only an explicit client error means the backend refused the
+    /// session. Timeouts, throttling and server errors are transient and
+    /// must not end a signed-in session.
+    private static func isSessionRejection(_ statusCode: Int) -> Bool {
+        (400..<500).contains(statusCode) && statusCode != 408 && statusCode != 429
+    }
+
+    private var cookieStorage: HTTPCookieStorage? {
+        session.configuration.httpCookieStorage
+    }
+
+    private func attachStoredCookies(to request: inout URLRequest) {
+        request.httpShouldHandleCookies = false
+        guard let url = request.url,
+              let cookies = cookieStorage?.cookies(for: url),
+              !cookies.isEmpty else {
+            return
+        }
+        for (field, value) in HTTPCookie.requestHeaderFields(with: cookies) {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+    }
+
+    private func storeCookies(from response: HTTPURLResponse) {
+        guard let url = response.url,
+              let fields = response.allHeaderFields as? [String: String] else {
+            return
+        }
+        let cookies = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url)
+        guard !cookies.isEmpty else { return }
+        cookieStorage?.setCookies(cookies, for: url, mainDocumentURL: nil)
+    }
+}
+
+/// Pins a refresh to one backend and one session owner. The request
+/// and its wallet-hint retry go to ``baseURL``; ``stillOwnsSession`` is
+/// checked once each response has arrived, and `false` drops the
+/// response together with its cookies.
+struct RefreshPin {
+    let baseURL: String
+    let stillOwnsSession: @MainActor () -> Bool
+}
+
+/// Result of one ``/auth/refresh`` attempt. ``rejected`` means the
+/// backend refused the session (or the attempt belongs to a session
+/// that has since ended); ``unavailable`` is a transient failure such
+/// as no network, a timeout or a server error.
+enum RefreshAttempt: Sendable {
+    case refreshed(RefreshData)
+    case rejected
+    case unavailable
+
+    var data: RefreshData? {
+        if case .refreshed(let data) = self {
+            return data
+        }
+        return nil
     }
 }
 

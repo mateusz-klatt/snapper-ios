@@ -134,10 +134,44 @@ struct SnapperApp: App {
 struct RootView: View {
     @Environment(AppState.self) private var appState
     @EnvironmentObject private var authService: AuthService
+    /// False until the cold-start ``AuthService/restoreSession()``
+    /// attempt has finished or ``SessionRestoreGate/deadline`` has
+    /// passed, so a returning user sees a neutral placeholder instead
+    /// of a flash of ``LoginView``. It never flips back, so a later
+    /// logout always lands on ``LoginView``.
+    @State private var sessionRestoreFinished = false
+
+    /// True when this process is the host app for the unit-test bundle.
+    /// The cold-start restore is skipped there so running the unit tests
+    /// never sends the simulator's persisted refresh cookie to a real
+    /// backend or flips ``AuthService.shared`` underneath a test. UI
+    /// tests launch the app without this variable and still restore.
+    private static var isUnitTestHost: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    /// Which top-level screen ``RootView`` shows.
+    enum Route: Equatable {
+        case main
+        case restoring
+        case login
+
+        /// An authenticated session always wins, so a restore that
+        /// succeeds after the placeholder deadline still lands on the
+        /// signed-in screens; otherwise the placeholder shows only
+        /// until the restore gate has finished.
+        static func resolve(isAuthenticated: Bool, restoreFinished: Bool) -> Route {
+            if isAuthenticated {
+                return .main
+            }
+            return restoreFinished ? .login : .restoring
+        }
+    }
 
     var body: some View {
         Group {
-            if authService.isAuthenticated {
+            switch Route.resolve(isAuthenticated: authService.isAuthenticated, restoreFinished: sessionRestoreFinished) {
+            case .main:
                 /// Force re-mount of the authenticated tab tree on
                 /// locale change. ``.environment(\.locale, ...)`` +
                 /// ``\.layoutDirection`` alone are not enough:
@@ -161,9 +195,24 @@ struct RootView: View {
                 /// user's in-progress username/password ``@State``.
                 MainTabView()
                     .id(appState.locale)
-            } else {
+            case .restoring:
+                ZStack {
+                    Color.bgBase
+                        .ignoresSafeArea()
+                    ProgressView()
+                }
+                .accessibilityIdentifier("session.restoring")
+            case .login:
                 LoginView()
             }
+        }
+        .task {
+            if !Self.isUnitTestHost {
+                let authService = authService
+                let restore = Task { await authService.restoreSession() }
+                await SessionRestoreGate.wait(for: restore)
+            }
+            sessionRestoreFinished = true
         }
         .environment(\.locale, LocaleEnvironmentResolver.environmentLocale(for: appState.locale))
         .environment(\.layoutDirection, LocaleEnvironmentResolver.layoutDirection(for: appState.locale))
