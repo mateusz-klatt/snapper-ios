@@ -6,8 +6,21 @@ import Foundation
 /// Tests inject `FakeAuthService` (actor) to drive reauth + logout paths
 /// deterministically without hitting a network.
 protocol AuthRefreshing: AnyObject, Sendable {
-    func fetchFreshWsToken() async -> String?
+    func refreshWsToken() async -> WsTokenRefresh
     func logout() async
+}
+
+/// Outcome of a ws_token refresh as ``APIClient`` and
+/// ``WebSocketManager`` see it.
+enum WsTokenRefresh: Sendable, Equatable {
+    case token(String)
+    /// The refresh failed. Callers end the session, as they always have.
+    case failed
+    /// ``SameOriginRedirectPolicy`` refused the backend's answer (a
+    /// redirect to, or a response from, another origin). That says
+    /// nothing about the session, so callers treat it as a transient
+    /// failure: they fail the current operation and never log out.
+    case originRefused
 }
 
 /// Backend wallet scoping as ``WalletPickerViewModel`` sees it.

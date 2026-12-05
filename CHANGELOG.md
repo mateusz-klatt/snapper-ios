@@ -22,7 +22,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Sign-in, session refresh, session restore, sign-out and every other API call
   no longer follow a redirect to a different origin, and a response that comes
   from a different origin is rejected. Another backend can no longer hand the
-  app a session (#248).
+  app a session, and a refused redirect can neither change the stored session
+  cookies nor sign the user out (#248).
 
 ## [4.0.0] — 2026-12-03
 

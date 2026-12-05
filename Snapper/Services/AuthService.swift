@@ -104,6 +104,8 @@ class AuthService: ObservableObject {
             return
         }
 
+        attachStoredCookies(to: &request)
+
         do {
             let (data, response) = try await session.sameOriginData(for: request)
 
@@ -111,6 +113,7 @@ class AuthService: ObservableObject {
                 self.error = .invalidResponse
                 return
             }
+            storeCookies(from: httpResponse)
 
             if httpResponse.statusCode == 200 {
                 let decoder = JSONDecoder()
@@ -455,6 +458,19 @@ class AuthService: ObservableObject {
         return fresh?.wsToken
     }
 
+    /// ``fetchFreshWsToken()`` with the failure kind kept, for the
+    /// callers that decide whether a failed refresh ends the session.
+    func refreshWsToken() async -> WsTokenRefresh {
+        switch await rotate(payload: nil) {
+        case .refreshed(let data):
+            return .token(data.wsToken)
+        case .originRefused:
+            return .originRefused
+        case .rejected, .unavailable:
+            return .failed
+        }
+    }
+
     func selectActiveWallet(_ publicId: String) async -> Bool {
         guard !isLoggingOut, currentUser != nil else { return false }
         guard !appStateProvider().rejectedWalletIds.contains(publicId) else { return false }
@@ -585,13 +601,14 @@ class AuthService: ObservableObject {
     /// so concurrent session rotations coalesce. The slot owner writes
     /// refreshed session state only after its cancellation check.
     ///
-    /// With a ``pin`` the request goes to the pinned backend and
-    /// handles cookies itself: it sends the stored cookies explicitly
-    /// and stores the response's ``Set-Cookie`` headers only if the pin
-    /// still owns the session once the response has arrived. URLSession's
-    /// automatic handling would write a late response's cookies before
-    /// any app code could check whether the request still owns the
-    /// session.
+    /// Every auth request handles cookies itself: it sends the stored
+    /// cookies explicitly and stores the response's ``Set-Cookie``
+    /// headers only after ``URLSession/sameOriginData(for:)`` accepted
+    /// the response and, for a pinned request, only if the pin still
+    /// owns the session. URLSession's automatic handling would write the
+    /// cookies of a refused redirect, or of a late response, before any
+    /// app code could check either. With a ``pin`` the request goes to
+    /// the pinned backend.
     private func performRefresh(
         payload: RefreshTokenPayload?,
         pin: RefreshPin? = nil
@@ -600,9 +617,7 @@ class AuthService: ObservableObject {
         guard var request = makeRefreshRequest(payload: payload, baseURL: baseURL) else {
             return .rejected
         }
-        if pin != nil {
-            attachStoredCookies(to: &request)
-        }
+        attachStoredCookies(to: &request)
 
         do {
             let (data, response) = try await session.sameOriginData(for: request)
@@ -610,13 +625,11 @@ class AuthService: ObservableObject {
             guard let httpResponse = response as? HTTPURLResponse else {
                 return .unavailable
             }
-            if let pin {
-                guard pin.stillOwnsSession() else {
-                    logger.info("Discarding a refresh response that a login or logout superseded")
-                    return .rejected
-                }
-                storeCookies(from: httpResponse)
+            if let pin, !pin.stillOwnsSession() {
+                logger.info("Discarding a refresh response that a login or logout superseded")
+                return .rejected
             }
+            storeCookies(from: httpResponse)
 
             if httpResponse.statusCode == 404,
                let rejectedWalletId = payload?.activeWalletPublicId,
@@ -632,6 +645,9 @@ class AuthService: ObservableObject {
             decoder.dateDecodingStrategy = .iso8601
             let refreshResponse = try decoder.decode(RefreshResponse.self, from: data)
             return .refreshed(refreshResponse.payload)
+        } catch is CrossOriginResponse {
+            logger.error("Refresh answered from another origin; the response was discarded")
+            return .originRefused
         } catch {
             logger.error("Failed to fetch fresh ws_token: \(error)")
             return .unavailable
@@ -734,8 +750,12 @@ extension AuthService {
         }
     }
 
+    /// Store the ``Set-Cookie`` headers of an accepted auth response. A
+    /// redirect that reaches this point was not followed, so its
+    /// headers are not the backend's answer and are never stored.
     private func storeCookies(from response: HTTPURLResponse) {
-        guard let url = response.url,
+        guard !(300..<400).contains(response.statusCode),
+              let url = response.url,
               let fields = response.allHeaderFields as? [String: String] else {
             return
         }
@@ -762,6 +782,9 @@ enum RefreshAttempt: Sendable {
     case refreshed(RefreshData)
     case rejected
     case unavailable
+    /// ``SameOriginRedirectPolicy`` refused the response. Transient for
+    /// every caller; see ``WsTokenRefresh/originRefused``.
+    case originRefused
 
     var data: RefreshData? {
         if case .refreshed(let data) = self {

@@ -547,25 +547,44 @@ class WebSocketManager: ObservableObject {
     }
 
     private func performAuthentication() async {
-        let token = await authService.fetchFreshWsToken()
+        let refresh = await authService.refreshWsToken()
         guard isLiveSession else { return }
-        guard let token = token else {
+        switch refresh {
+        case .token(let token):
+            sendEnvelope(["type": "authenticate", "ws_token": token], counter: .control)
+        case .originRefused:
+            logger.error("ws_token refresh for WebSocket auth was answered from another origin — reconnecting later")
+            dropSocketForTransientRefreshFailure()
+        case .failed:
             logger.error("Failed to get ws_token for WebSocket auth — forcing logout")
             await enterAuthFailedAndLogout(reason: LocaleStrings.localized("errors.websocket.tokenRefresh", in: AppState.shared.locale.catalogLanguage))
-            return
         }
-        sendEnvelope(["type": "authenticate", "ws_token": token], counter: .control)
     }
 
     private func performReauthentication() async {
-        let token = await authService.fetchFreshWsToken()
+        let refresh = await authService.refreshWsToken()
         guard isLiveSession else { return }
-        guard let token = token else {
+        switch refresh {
+        case .token(let token):
+            sendEnvelope(["type": "reauth", "ws_token": token], counter: .control)
+        case .originRefused:
+            logger.error("ws_token refresh for reauth was answered from another origin — reconnecting later")
+            dropSocketForTransientRefreshFailure()
+        case .failed:
             logger.error("Failed to get ws_token for reauth — forcing logout")
             await enterAuthFailedAndLogout(reason: LocaleStrings.localized("errors.websocket.tokenRefresh", in: AppState.shared.locale.catalogLanguage))
-            return
         }
-        sendEnvelope(["type": "reauth", "ws_token": token], counter: .control)
+    }
+
+    /// A refresh refused by ``SameOriginRedirectPolicy`` says nothing
+    /// about the session, so it is handled like a dropped socket: the
+    /// socket is closed and the usual backoff reconnect takes over. The
+    /// user stays signed in.
+    private func dropSocketForTransientRefreshFailure() {
+        let task = webSocketTask
+        webSocketTask = nil
+        task?.cancel(with: .goingAway, reason: nil)
+        handleDisconnection()
     }
 
     /// Terminal auth-failure path. Stops reconnect loop, cancels the
