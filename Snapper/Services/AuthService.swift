@@ -474,6 +474,8 @@ class AuthService: ObservableObject {
             return .token(data.wsToken)
         case .redirectRefused:
             return .redirectRefused
+        case .superseded:
+            return .superseded
         case .rejected, .unavailable:
             return .failed
         }
@@ -573,7 +575,7 @@ class AuthService: ObservableObject {
             if Task.isCancelled ||
                 self.refreshGeneration != generation ||
                 self.isLoggingOut {
-                return .rejected
+                return .superseded
             }
             if let freshToken = attempt.data {
                 self.wsToken = freshToken.wsToken
@@ -584,7 +586,7 @@ class AuthService: ObservableObject {
                 guard !Task.isCancelled,
                       self.refreshGeneration == generation,
                       !self.isLoggingOut else {
-                    return .rejected
+                    return .superseded
                 }
             }
             return attempt
@@ -642,7 +644,7 @@ class AuthService: ObservableObject {
             }
             guard pin.stillOwnsSession() else {
                 logger.info("Discarding a refresh response that a login or logout superseded")
-                return .rejected
+                return .superseded
             }
             storeCookies(from: httpResponse)
 
@@ -800,6 +802,10 @@ enum RefreshAttempt: Sendable {
     /// ``SameOriginRedirectPolicy`` refused the response. Transient for
     /// every caller; see ``WsTokenRefresh/redirectRefused``.
     case redirectRefused
+    /// The refresh completed, but a login, logout or backend change took
+    /// over the session meanwhile, so its result and cookies were
+    /// dropped. Not a rejection: callers must not log out because of it.
+    case superseded
 
     var data: RefreshData? {
         if case .refreshed(let data) = self {

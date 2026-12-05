@@ -135,8 +135,8 @@ final class APIClient: Sendable, APIClientProtocol {
         /// 401 retry path: refresh ws_token exactly once, then replay.
         /// Second 401 → force logout so the UI routes to LoginView via
         /// SnapperApp's isAuthenticated observer. A refresh refused by
-        /// ``SameOriginRedirectPolicy`` is transient: the call fails and
-        /// the session is kept.
+        /// ``SameOriginRedirectPolicy``, or superseded by a session change,
+        /// fails the call and keeps the session.
         if httpResponse.statusCode == 401 {
             if isRetry {
                 await authService.logout()
@@ -147,6 +147,8 @@ final class APIClient: Sendable, APIClientProtocol {
                 return try await self.transport(endpoint: endpoint, method: method, body: body, isRetry: true)
             case .redirectRefused:
                 throw RedirectRefused()
+            case .superseded:
+                throw CancellationError()
             case .failed:
                 await authService.logout()
                 throw APIError.httpError(401)

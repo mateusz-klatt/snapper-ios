@@ -22,6 +22,11 @@ enum WsTokenRefresh: Sendable, Equatable {
     /// nothing about the session, so callers treat it as a transient
     /// failure: they fail the current operation and never log out.
     case redirectRefused
+    /// A login, logout or backend change took over the session while the
+    /// refresh ran; its result was dropped. Callers fail the current
+    /// operation without logging out, because logging out now would
+    /// tear down the session that superseded it.
+    case superseded
 }
 
 /// Backend wallet scoping as ``WalletPickerViewModel`` sees it.

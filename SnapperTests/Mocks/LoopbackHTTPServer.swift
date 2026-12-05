@@ -16,8 +16,7 @@ final class LoopbackHTTPServer: @unchecked Sendable {
     private let responseProvider: @Sendable (UInt16, String) -> (head: String, body: Data)
 
     /// ``responseProvider`` receives the bound port and the raw request
-    /// (request line, headers and whatever body arrived in the first
-    /// read) and returns the raw status line and headers plus the body.
+    /// (request line, headers and whatever body arrived with them) and returns the raw status line and headers plus the body.
     /// ``Content-Length`` and ``Connection: close`` are added here.
     init(responseProvider: @escaping @Sendable (UInt16, String) -> (head: String, body: Data)) throws {
         let parameters = NWParameters.tcp
@@ -66,18 +65,36 @@ final class LoopbackHTTPServer: @unchecked Sendable {
 
     private func serve(_ connection: NWConnection) {
         connection.start(queue: queue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] content, _, _, _ in
+        readRequest(on: connection, buffered: Data())
+    }
+
+    /// Keep reading until the end of the request headers (a blank line)
+    /// or the end of the stream, then answer.
+    private func readRequest(on connection: NWConnection, buffered: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] content, _, isComplete, error in
             guard let self else { return }
-            let raw = String(decoding: content ?? Data(), as: UTF8.self)
-            self.lock.withLock { self.storedRequestHeads.append(raw) }
-            let port = self.listener.port?.rawValue ?? 0
-            let (head, body) = self.responseProvider(port, raw)
-            var response = Data((head + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n").utf8)
-            response.append(body)
-            connection.send(content: response, completion: .contentProcessed { _ in
-                connection.cancel()
-            })
+            var data = buffered
+            if let content {
+                data.append(content)
+            }
+            let headersEnded = data.range(of: Data("\r\n\r\n".utf8)) != nil
+            guard headersEnded || isComplete || error != nil else {
+                self.readRequest(on: connection, buffered: data)
+                return
+            }
+            self.respond(on: connection, to: String(decoding: data, as: UTF8.self))
         }
+    }
+
+    private func respond(on connection: NWConnection, to raw: String) {
+        lock.withLock { storedRequestHeads.append(raw) }
+        let port = listener.port?.rawValue ?? 0
+        let (head, body) = responseProvider(port, raw)
+        var response = Data((head + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n").utf8)
+        response.append(body)
+        connection.send(content: response, completion: .contentProcessed { _ in
+            connection.cancel()
+        })
     }
 }
 

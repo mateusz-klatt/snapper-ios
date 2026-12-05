@@ -550,9 +550,73 @@ final class SameOriginRedirectPolicyTests: XCTestCase {
         let outcome = await authService.refreshWsToken()
         await authService.logout()
 
-        XCTAssertEqual(outcome, .failed)
+        XCTAssertEqual(outcome, .superseded)
         XCTAssertFalse(authService.isAuthenticated)
         XCTAssertEqual(refreshCookieValues(), [], "A refresh that logout superseded must not reinstall its cookie.")
+    }
+
+    /// The login-time locale POST gets a 401 and starts the refresh
+    /// recovery. While that refresh is in flight the user switches the
+    /// backend. The old refresh succeeds, is discarded as superseded,
+    /// and nobody logs out, so the new backend's cookies survive.
+    func testSupersededRefreshDuringLocaleRecoveryDoesNotLogOut() async {
+        let backend = BackendBox(Self.backendBaseURL)
+        let storage = cookieStorage!
+        let state = appState!
+        let service = AuthService(session: session, apiBaseURLProvider: { backend.value }, appStateProvider: { state })
+        let client = APIClient(session: session, authService: service, apiBaseURLProvider: { backend.value })
+        RedirectStubURLProtocol.handler = { request in
+            guard request.url?.path().hasSuffix(AppConfig.Endpoints.refresh) == true else {
+                return .respond((Self.emptyResponse(for: request, statusCode: 401), nil))
+            }
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated {
+                    backend.value = Self.foreignBaseURL
+                    service.invalidatePendingRestore()
+                    storage.setCookie(Self.refreshCookie(value: "new-backend-cookie", domain: "other.example"))
+                }
+            }
+            return .respond(Self.refreshSuccess(for: request, username: "alice", setCookie: "rotated-cookie"))
+        }
+        service.currentUser = Self.signedInUser()
+        service.isAuthenticated = true
+
+        do {
+            try await client.updateDefaultLanguage("en")
+            XCTFail("A superseded refresh must fail the locale POST")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "Unexpected error: \(error)")
+        }
+
+        XCTAssertTrue(service.isAuthenticated, "A superseded refresh must not log out.")
+        XCTAssertEqual(service.currentUser?.username, "alice")
+        let newBackendCookies = storage.cookies(for: Self.url(Self.foreignBaseURL, AppConfig.Endpoints.refresh)) ?? []
+        XCTAssertEqual(newBackendCookies.map(\.value), ["new-backend-cookie"])
+        XCTAssertEqual(refreshCookieValues().sorted(), ["new-backend-cookie", "persisted-cookie"])
+    }
+
+    func testSupersededRefreshDuringWebSocketAuthDropsSocketWithoutLogout() async {
+        let auth = FakeAuthService()
+        await auth.setNextOutcome(.superseded)
+        let socket = FakeWebSocketTask()
+        let scheduler = ScheduledReconnects()
+        let manager = WebSocketManager(
+            authService: auth,
+            taskFactory: FakeWebSocketTaskFactory(task: socket),
+            sleeper: FakeSleeper(),
+            webSocketURLProvider: { "wss://backend.example/api/ws" },
+            reconnectScheduler: { _, workItem in scheduler.items.append(workItem) }
+        )
+        manager.connect()
+
+        manager.handleRawMessage(.string(#"{"type":"auth_required"}"#))
+        await waitUntil { manager.connectionState == .disconnected }
+
+        let logoutCalls = await auth.logoutCalls
+        XCTAssertEqual(logoutCalls, 0)
+        XCTAssertEqual(socket.cancelCount, 1)
+        XCTAssertEqual(scheduler.items.count, 1)
+        manager.disconnect()
     }
 
     /// Login over a real socket sets the access, refresh and CSRF
@@ -737,6 +801,22 @@ final class SameOriginRedirectPolicyTests: XCTestCase {
             effectivePermissions: nil,
             delegatePublicId: nil
         )
+    }
+}
+
+/// Mutable backend base URL shared by the auth service (main actor)
+/// and the API client (any thread).
+private final class BackendBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: String
+
+    init(_ value: String) {
+        stored = value
+    }
+
+    var value: String {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
     }
 }
 

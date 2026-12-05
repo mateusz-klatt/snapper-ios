@@ -566,6 +566,9 @@ class WebSocketManager: ObservableObject {
         case .redirectRefused:
             logger.error("ws_token refresh for WebSocket auth was refused (redirect or foreign origin) — reconnecting later")
             dropSocketForTransientRefreshFailure()
+        case .superseded:
+            logger.info("ws_token refresh for WebSocket auth was superseded by a session change — reconnecting later")
+            dropSocket()
         case .failed:
             logger.error("Failed to get ws_token for WebSocket auth — forcing logout")
             await enterAuthFailedAndLogout(reason: LocaleStrings.localized("errors.websocket.tokenRefresh", in: AppState.shared.locale.catalogLanguage))
@@ -581,6 +584,9 @@ class WebSocketManager: ObservableObject {
         case .redirectRefused:
             logger.error("ws_token refresh for reauth was refused (redirect or foreign origin) — reconnecting later")
             dropSocketForTransientRefreshFailure()
+        case .superseded:
+            logger.info("ws_token refresh for reauth was superseded by a session change — reconnecting later")
+            dropSocket()
         case .failed:
             logger.error("Failed to get ws_token for reauth — forcing logout")
             await enterAuthFailedAndLogout(reason: LocaleStrings.localized("errors.websocket.tokenRefresh", in: AppState.shared.locale.catalogLanguage))
@@ -601,6 +607,12 @@ class WebSocketManager: ObservableObject {
             reconnectWorkItem?.cancel()
             reconnectWorkItem = nil
         }
+        dropSocket()
+    }
+
+    /// Close the socket and hand over to ``handleDisconnection()``,
+    /// which reconnects with backoff while ``shouldReconnect`` holds.
+    private func dropSocket() {
         let task = webSocketTask
         webSocketTask = nil
         task?.cancel(with: .goingAway, reason: nil)
