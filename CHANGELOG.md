@@ -6,6 +6,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.0.2] — 2026-12-05
+
 ### Fixed
 
 - The trader status on Home shows a translated label, such as "Running" or
