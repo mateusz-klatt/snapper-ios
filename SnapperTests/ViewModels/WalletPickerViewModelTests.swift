@@ -274,4 +274,174 @@ final class WalletPickerViewModelTests: XCTestCase {
         appState.availableWallets = [makeWallet(publicId: "p-1")]
         XCTAssertFalse(viewModel.shouldShowLoadError)
     }
+
+    /// Appearance and Retry share one flow: a successful load scopes the
+    /// backend session to the resulting selection.
+    func testLoadAndScopeScopesLoadedSelection() async {
+        appState.selectedWalletPublicId = "p-saved"
+        let wallets = [makeWallet(publicId: "p-other"), makeWallet(publicId: "p-saved")]
+        mockAPI.fetchWalletsHandler = { wallets }
+        let scoper = FakeWalletScoper()
+
+        await makeViewModel().loadAndScope(using: scoper)
+
+        XCTAssertEqual(scoper.requestedWalletIds, ["p-saved"])
+        XCTAssertEqual(appState.selectedWalletPublicId, "p-saved")
+    }
+
+    /// The first load fails, and Retry then finds that the saved
+    /// wallet is gone. The fallback selection must reach the backend
+    /// scope, not just UserDefaults.
+    func testRetryAfterFailedLoadScopesFallbackSelection() async {
+        appState.selectedWalletPublicId = "p-gone"
+        let viewModel = makeViewModel()
+        let scoper = FakeWalletScoper()
+        mockAPI.fetchWalletsHandler = { throw APIError.httpError(503) }
+
+        await viewModel.loadAndScope(using: scoper)
+        XCTAssertTrue(viewModel.shouldShowLoadError)
+        XCTAssertTrue(scoper.requestedWalletIds.isEmpty)
+
+        let wallets = [makeWallet(publicId: "p-fallback"), makeWallet(publicId: "p-second")]
+        mockAPI.fetchWalletsHandler = { wallets }
+        await viewModel.loadAndScope(using: scoper)
+
+        XCTAssertEqual(scoper.requestedWalletIds, ["p-fallback"])
+        XCTAssertEqual(appState.selectedWalletPublicId, "p-fallback")
+        XCTAssertEqual(userDefaults.string(forKey: "selected_wallet_public_id"), "p-fallback")
+    }
+
+    /// A list response that was requested before an eviction
+    /// must not restore the evicted wallet or let it be sent as a hint.
+    func testLoadDiscardsListRequestedBeforeEviction() async {
+        let appState = self.appState!
+        let evicted = makeWallet(publicId: "p-evicted")
+        let survivor = makeWallet(publicId: "p-survivor")
+        appState.availableWallets = [evicted, survivor]
+        appState.selectedWalletPublicId = "p-evicted"
+        mockAPI.fetchWalletsHandler = {
+            await MainActor.run { appState.evictWallet("p-evicted") }
+            return [evicted, survivor]
+        }
+        let scoper = FakeWalletScoper()
+
+        await makeViewModel().loadAndScope(using: scoper)
+
+        XCTAssertEqual(appState.availableWallets.map(\.publicId), ["p-survivor"])
+        XCTAssertNil(appState.selectedWalletPublicId)
+        XCTAssertFalse(scoper.requestedWalletIds.contains("p-evicted"))
+    }
+
+    /// A list response that was requested before a session
+    /// change (logout or login) is dropped as well.
+    func testLoadDiscardsListRequestedBeforeSessionChange() async {
+        let appState = self.appState!
+        appState.selectedWalletPublicId = "p-saved"
+        let wallets = [makeWallet(publicId: "p-saved")]
+        mockAPI.fetchWalletsHandler = {
+            await MainActor.run { appState.resetWalletsForSessionChange() }
+            return wallets
+        }
+        let scoper = FakeWalletScoper()
+
+        await makeViewModel().loadAndScope(using: scoper)
+
+        XCTAssertTrue(appState.availableWallets.isEmpty)
+        XCTAssertEqual(appState.selectedWalletPublicId, "p-saved")
+        XCTAssertTrue(scoper.requestedWalletIds.isEmpty)
+    }
+
+    /// Without any eviction or session change, a scope failure still
+    /// rolls back a fallback selection that the load picked.
+    func testScopeFailureRollsBackFallbackSelection() async {
+        let wallets = [makeWallet(publicId: "p-first")]
+        mockAPI.fetchWalletsHandler = { wallets }
+        let scoper = FakeWalletScoper()
+        scoper.result = false
+
+        await makeViewModel().loadAndScope(using: scoper)
+
+        XCTAssertEqual(scoper.requestedWalletIds, ["p-first"])
+        XCTAssertNil(appState.selectedWalletPublicId)
+    }
+
+    /// A scope failure caused by a session teardown, such as a
+    /// 401 logout, must keep the saved preference.
+    func testScopeFailureAfterTeardownSkipsRollback() async {
+        let wallets = [makeWallet(publicId: "p-first")]
+        mockAPI.fetchWalletsHandler = { wallets }
+        let appState = self.appState!
+        let scoper = FakeWalletScoper()
+        scoper.result = false
+        scoper.onSelect = { _ in
+            scoper.hasActiveWalletSession = false
+            appState.resetWalletsForSessionChange()
+        }
+
+        await makeViewModel().loadAndScope(using: scoper)
+
+        XCTAssertEqual(appState.selectedWalletPublicId, "p-first")
+        XCTAssertEqual(userDefaults.string(forKey: "selected_wallet_public_id"), "p-first")
+    }
+
+    /// A session that is already logging out (no wallet list
+    /// change yet) also skips the rollback.
+    func testScopeFailureWhileLoggingOutSkipsRollback() async {
+        let wallets = [makeWallet(publicId: "p-first")]
+        mockAPI.fetchWalletsHandler = { wallets }
+        let scoper = FakeWalletScoper()
+        scoper.result = false
+        scoper.hasActiveWalletSession = false
+
+        await makeViewModel().loadAndScope(using: scoper)
+
+        XCTAssertEqual(appState.selectedWalletPublicId, "p-first")
+    }
+
+    /// When the user picks another wallet while the refresh is
+    /// awaited, the rollback must not overwrite that newer choice.
+    func testScopeFailureAfterSelectionChangedSkipsRollback() async {
+        let wallets = [makeWallet(publicId: "p-first"), makeWallet(publicId: "p-picked")]
+        mockAPI.fetchWalletsHandler = { wallets }
+        let appState = self.appState!
+        let scoper = FakeWalletScoper()
+        scoper.result = false
+        scoper.onSelect = { _ in appState.selectedWalletPublicId = "p-picked" }
+
+        await makeViewModel().loadAndScope(using: scoper)
+
+        XCTAssertEqual(appState.selectedWalletPublicId, "p-picked")
+    }
+
+    /// An eviction during the awaited refresh changes the list
+    /// version, so the rollback is skipped.
+    func testScopeFailureAfterWalletListVersionChangedSkipsRollback() async {
+        let wallets = [makeWallet(publicId: "p-first"), makeWallet(publicId: "p-other")]
+        mockAPI.fetchWalletsHandler = { wallets }
+        let appState = self.appState!
+        let scoper = FakeWalletScoper()
+        scoper.result = false
+        scoper.onSelect = { _ in appState.evictWallet("p-other") }
+
+        await makeViewModel().loadAndScope(using: scoper)
+
+        XCTAssertEqual(appState.selectedWalletPublicId, "p-first")
+    }
+}
+
+/// Records the wallet ids the picker asks the backend to scope to.
+/// ``onSelect`` runs while the scope request is awaited, so tests can
+/// simulate a logout, an eviction, or a user pick at that point.
+@MainActor
+private final class FakeWalletScoper: WalletScopeSelecting {
+    var hasActiveWalletSession = true
+    var result = true
+    var onSelect: ((String) -> Void)?
+    private(set) var requestedWalletIds: [String] = []
+
+    func selectActiveWallet(_ publicId: String) async -> Bool {
+        requestedWalletIds.append(publicId)
+        onSelect?(publicId)
+        return result
+    }
 }

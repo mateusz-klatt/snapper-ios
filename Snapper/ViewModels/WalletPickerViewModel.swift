@@ -67,8 +67,13 @@ final class WalletPickerViewModel {
     func loadWallets() async {
         isLoading = true
         defer { isLoading = false }
+        let versionAtStart = appState.walletListVersion
         do {
             let wallets = try await api.fetchWallets()
+            guard appState.walletListVersion == versionAtStart else {
+                logger.info("Discarding a wallet list that was requested before an eviction or a session change")
+                return
+            }
             appState.availableWallets = wallets
             loadError = nil
             if let selected = appState.selectedWalletPublicId,
@@ -89,6 +94,41 @@ final class WalletPickerViewModel {
             )
             loadError = .invalidResponse
         }
+    }
+
+    /// Load the wallet list, then scope the backend session to the
+    /// resulting selection. The picker runs this one flow both on
+    /// appearance and from Retry, so a fallback selection picked after
+    /// a failed first load also changes the backend scope.
+    ///
+    /// When scoping fails, the selection is rolled back to the
+    /// pre-load value if that value is still visible, and cleared
+    /// otherwise. The rollback is skipped in three cases: the session
+    /// was torn down, the wallet list version changed, or the selection
+    /// changed while the refresh was in flight. In each case the
+    /// failure says nothing about the selected wallet. For example, a
+    /// 401 logout empties the wallet list, and a rollback would then
+    /// delete a valid saved preference.
+    func loadAndScope(using scoper: WalletScopeSelecting) async {
+        let previousPublicId = appState.selectedWalletPublicId
+        await loadWallets()
+        guard let publicId = appState.selectedWalletPublicId,
+              appState.availableWallets.contains(where: { $0.publicId == publicId }) else {
+            return
+        }
+        let versionBeforeScope = appState.walletListVersion
+        if await scoper.selectActiveWallet(publicId) {
+            return
+        }
+        guard scoper.hasActiveWalletSession,
+              appState.walletListVersion == versionBeforeScope,
+              appState.selectedWalletPublicId == publicId else {
+            return
+        }
+        let previousIsVisible = previousPublicId.map { previous in
+            appState.availableWallets.contains(where: { $0.publicId == previous })
+        } ?? false
+        appState.selectedWalletPublicId = previousIsVisible ? previousPublicId : nil
     }
 
     /// Apply or clear the shared wallet selection so other tabs

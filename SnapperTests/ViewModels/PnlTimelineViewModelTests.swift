@@ -238,6 +238,33 @@ final class PnlTimelineViewModelTests: XCTestCase {
         XCTAssertNil(viewModel.loadError)
     }
 
+    /// A wallet list fetched to resolve the mode is not written to the
+    /// shared cache when an eviction happened during the fetch. Otherwise
+    /// the stale list would put the evicted wallet back.
+    func testLoadSkipsWalletCommitWhenEvictionHappensDuringFetch() async {
+        let recorder = ArgsRecorder()
+        let series = makeSeries(points: [makePoint()])
+        mockAPI.fetchPnlSeriesHandler = { wallet, mode, granularity, from, to, ccy in
+            recorder.record(PnlFetchArgs(
+                walletPublicId: wallet, mode: mode, granularity: granularity,
+                from: from, to: to, valuationCcy: ccy
+            ))
+            return series
+        }
+        let wallet = makeWallet(isPaper: true)
+        let appState = makeAppState()
+        appState.selectedWalletPublicId = "wallet-1"
+        mockAPI.fetchWalletsHandler = {
+            await MainActor.run { appState.evictWallet("wallet-evicted") }
+            return [wallet]
+        }
+        let viewModel = PnlTimelineViewModel(api: mockAPI, appState: appState)
+        await viewModel.load()
+        XCTAssertTrue(appState.availableWallets.isEmpty)
+        XCTAssertEqual(recorder.last?.mode, "paper")
+        XCTAssertNil(viewModel.loadError)
+    }
+
     func testFetchArgumentsPinInclusiveBoundsAndReanchor() async throws {
         let recorder = ArgsRecorder()
         let series = makeSeries(points: [makePoint()])

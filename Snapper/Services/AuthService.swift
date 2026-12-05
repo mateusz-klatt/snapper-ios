@@ -107,7 +107,7 @@ class AuthService: ObservableObject {
                 decoder.dateDecodingStrategy = .iso8601
                 let loginResponse = try decoder.decode(LoginResponse.self, from: data)
                 currentUser = loginResponse.payload.user
-                appStateProvider().availableWallets = []
+                appStateProvider().resetWalletsForSessionChange()
                 self.error = nil
                 /// Persist the locale BEFORE flipping ``isAuthenticated``.
                 /// Flipping the @Published bool triggers the root view's
@@ -199,7 +199,7 @@ class AuthService: ObservableObject {
             self.wsToken = nil
             self.currentUser = nil
             self.isAuthenticated = false
-            self.appStateProvider().availableWallets = []
+            self.appStateProvider().resetWalletsForSessionChange()
             self.isLoggingOut = false
             self.logoutTask = nil
         }
@@ -494,11 +494,7 @@ class AuthService: ObservableObject {
                     return .failed
                 }
                 logger.warning("Refresh rejected invisible wallet hint; clearing selection and retrying without hint")
-                let appState = appStateProvider()
-                if appState.selectedWalletPublicId == rejectedWalletId {
-                    appState.selectedWalletPublicId = nil
-                }
-                appState.availableWallets.removeAll { $0.publicId == rejectedWalletId }
+                appStateProvider().evictWallet(rejectedWalletId)
                 return await performRefresh(payload: nil, afterHintRejection: true)
             }
 
@@ -529,3 +525,9 @@ struct ErrorResponse: Codable {
 }
 
 extension AuthService: AuthRefreshing {}
+
+extension AuthService: WalletScopeSelecting {
+    var hasActiveWalletSession: Bool {
+        return !isLoggingOut && currentUser != nil
+    }
+}

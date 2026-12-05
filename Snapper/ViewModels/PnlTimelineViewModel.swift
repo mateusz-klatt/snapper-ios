@@ -336,7 +336,8 @@ final class PnlTimelineViewModel {
     /// (only after re-checking the generation) — this method never
     /// mutates ``AppState`` itself, so an obsolete resolution can never
     /// overwrite a newer wallet cache. ``walletsToCommit`` is ``nil``
-    /// when the mode came from the existing cache. A wallet that still
+    /// when the mode came from the existing cache, or when an eviction
+    /// or a session change happened while the list was being fetched. A wallet that still
     /// cannot be resolved throws rather than guessing a mode.
     private func resolveMode(
         walletId: String
@@ -344,11 +345,13 @@ final class PnlTimelineViewModel {
         if let wallet = appState.availableWallets.first(where: { $0.publicId == walletId }) {
             return (Self.modeString(isPaper: wallet.isPaper), nil)
         }
+        let versionAtStart = appState.walletListVersion
         let wallets = try await api.fetchWallets()
         guard let wallet = wallets.first(where: { $0.publicId == walletId }) else {
             throw APIError.invalidResponse
         }
-        return (Self.modeString(isPaper: wallet.isPaper), wallets)
+        let isCurrent = appState.walletListVersion == versionAtStart
+        return (Self.modeString(isPaper: wallet.isPaper), isCurrent ? wallets : nil)
     }
 
     /// ``true`` for a task cancellation (either a raw ``CancellationError``

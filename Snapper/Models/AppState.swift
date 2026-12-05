@@ -50,6 +50,36 @@ final class AppState {
 
     var availableWallets: [WalletInfo] = []
 
+    /// Version of the shared wallet list. A wallet eviction or a session
+    /// change increments it. A wallet load records the version before
+    /// it fetches and drops its response when the version has changed.
+    /// Without this check, a list fetched before a revocation could
+    /// arrive after the eviction and put the evicted wallet back.
+    /// Successful loads leave the version unchanged, so overlapping
+    /// pickers do not discard each other's results.
+    @ObservationIgnored
+    private(set) var walletListVersion: UInt64 = 0
+
+    /// Remove a wallet the backend reported as not visible and clear
+    /// the selection if it points at that wallet. This invalidates
+    /// every wallet load that is still in flight.
+    func evictWallet(_ publicId: String) {
+        walletListVersion &+= 1
+        if selectedWalletPublicId == publicId {
+            selectedWalletPublicId = nil
+        }
+        availableWallets.removeAll { $0.publicId == publicId }
+    }
+
+    /// Clear the cached wallet list when the session changes (login or
+    /// logout) and invalidate every wallet load that is still in
+    /// flight. The persisted selection is kept, because a later login
+    /// revalidates it against the new visible list.
+    func resetWalletsForSessionChange() {
+        walletListVersion &+= 1
+        availableWallets = []
+    }
+
     var apiClient: APIClientProtocol { apiClientProvider() }
 
     /// Monotonic invalidation tick, bumped whenever the AI-review inbox

@@ -10,6 +10,17 @@ protocol AuthRefreshing: AnyObject, Sendable {
     func logout() async
 }
 
+/// Backend wallet scoping as ``WalletPickerViewModel`` sees it.
+///
+/// ``hasActiveWalletSession`` turns false as soon as a logout begins,
+/// so the picker can tell that a failed scope came from a session
+/// teardown and not from the selected wallet itself.
+@MainActor
+protocol WalletScopeSelecting: AnyObject {
+    var hasActiveWalletSession: Bool { get }
+    func selectActiveWallet(_ publicId: String) async -> Bool
+}
+
 /// Abstraction over `URLSessionWebSocketTask`.
 ///
 /// Must expose exactly the surface `WebSocketManager` invokes; keep this
