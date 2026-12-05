@@ -6,6 +6,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.0.2] — 2026-12-05
+
 ### Fixed
 
 - The trader status on Home shows a translated label, such as "Running" or
@@ -1048,7 +1050,10 @@ v0.2.0 backlog: CSRF header on iOS mutating REST requests,
 public-side type regeneration script, fork-PR Sonar handling, and
 the SwiftUI coverage story.
 
-[Unreleased]: https://github.com/mateusz-klatt/snapper-ios/compare/v3.1.0.30...HEAD
+[Unreleased]: https://github.com/mateusz-klatt/snapper-ios/compare/v4.0.2.34...HEAD
+[4.0.2]: https://github.com/mateusz-klatt/snapper-ios/releases/tag/v4.0.2.34
+[4.0.1]: https://github.com/mateusz-klatt/snapper-ios/releases/tag/v4.0.1.33
+[4.0.0]: https://github.com/mateusz-klatt/snapper-ios/releases/tag/v4.0.0.32
 [3.1.0]: https://github.com/mateusz-klatt/snapper-ios/releases/tag/v3.1.0.30
 [3.0.0]: https://github.com/mateusz-klatt/snapper-ios/releases/tag/v3.0.0.29
 [2.0.2]: https://github.com/mateusz-klatt/snapper-ios/releases/tag/v2.0.2-build25
