@@ -20,15 +20,15 @@ protocol AuthRefreshing: AnyObject, Sendable {
     /// ``logout()``, but only while ``pin`` still names the current
     /// session and the calling task is not cancelled; otherwise a no-op.
     func logoutIfCurrent(_ pin: SessionPin) async
-    /// The current session's pin together with everything a REST
-    /// request needs from it (URL, cookies, CSRF token), taken in one
-    /// step so the request can never pair one session's route or
-    /// credentials with another session's pin.
+    /// The current session's pin together with the request's URL on
+    /// the pin's backend and its CSRF token, taken in one step so the
+    /// request can never pair one session's route with another
+    /// session's pin.
     func requestContext(for target: RequestTarget) async -> RequestContext
     /// ``requestContext(for:)`` for the replay after a 401 recovery:
     /// `nil` unless ``pin`` still names the current session and the
     /// calling task is not cancelled, checked in the same step that
-    /// takes the credentials.
+    /// builds the replay's URL and CSRF token.
     func replayContext(for target: RequestTarget, ifCurrent pin: SessionPin) async -> RequestContext?
 }
 
@@ -37,7 +37,8 @@ protocol AuthRefreshing: AnyObject, Sendable {
 struct RequestTarget: Sendable {
     let endpoint: String
     let method: String
-    /// The store the request's cookies are read from.
+    /// The cookie jar the request itself uses; the CSRF token is read
+    /// from it.
     let cookieStorage: HTTPCookieStorage?
     /// The client's own base URL. Only conformers that do not pin a
     /// backend use it; ``AuthService`` always uses the pin's backend.
@@ -45,21 +46,20 @@ struct RequestTarget: Sendable {
 }
 
 /// A REST request's session snapshot; see
-/// ``AuthRefreshing/requestContext(for:)``.
+/// ``AuthRefreshing/requestContext(for:)``. Cookies are not part of
+/// it: URLSession attaches and stores them for REST requests.
 struct RequestContext: Sendable {
     let pin: SessionPin
     let url: URL?
-    /// ``Cookie`` header fields for ``url``, sent explicitly.
-    let cookieHeaders: [String: String]
     let csrfToken: String?
 
     init(pin: SessionPin, baseURL: String, target: RequestTarget) {
         self.pin = pin
         let url = URL(string: "\(baseURL)\(target.endpoint)")
         self.url = url
-        let cookies = url.flatMap { target.cookieStorage?.cookies(for: $0) } ?? []
-        cookieHeaders = cookies.isEmpty ? [:] : HTTPCookie.requestHeaderFields(with: cookies)
-        csrfToken = url.flatMap { APIClient.csrfToken(for: $0, method: target.method) }
+        csrfToken = url.flatMap {
+            APIClient.csrfToken(for: $0, method: target.method, cookieStorage: target.cookieStorage)
+        }
     }
 }
 

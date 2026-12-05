@@ -1175,3 +1175,44 @@ private actor CancelledSleeper: Sleeper {
         throw CancellationError()
     }
 }
+
+/// REST requests leave cookies to URLSession, so every hop of a request
+/// carries exactly the cookies that apply to its own URL.
+final class APIClientCookieHandlingTests: XCTestCase {
+
+    /// A same-origin redirect out of ``/api`` does not carry a cookie
+    /// scoped to ``/api``: URLSession picks the cookies per hop.
+    func testSameOriginRedirectDoesNotCarryPathScopedCookieOutsideItsPath() async throws {
+        let server = try LoopbackHTTPServer { port, request in
+            if request.hasPrefix("GET /api/") {
+                return (
+                    "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:\(port)/other/instruments\r\n",
+                    Data()
+                )
+            }
+            return ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n", Data("{}".utf8))
+        }
+        let port = try await server.start()
+        defer { server.stop() }
+        let session = URLSession(configuration: .ephemeral)
+        let jar = try XCTUnwrap(session.configuration.httpCookieStorage)
+        jar.setCookie(try XCTUnwrap(HTTPCookie(properties: [
+            .name: "api_scoped",
+            .value: "only-for-api",
+            .domain: "127.0.0.1",
+            .path: "/api"
+        ])))
+        let client = APIClient(
+            session: session,
+            authService: FakeAuthService(),
+            apiBaseURLProvider: { "http://127.0.0.1:\(port)/api" }
+        )
+
+        _ = try? await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL")
+
+        let requests = server.requests
+        XCTAssertEqual(requests.count, 2, "The same-origin redirect is followed once.")
+        XCTAssertTrue(requests.first?.contains("api_scoped=only-for-api") == true, requests.first ?? "")
+        XCTAssertFalse(requests.last?.contains("api_scoped") == true, requests.last ?? "")
+    }
+}

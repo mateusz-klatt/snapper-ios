@@ -71,16 +71,24 @@ final class APIClient: Sendable, APIClientProtocol {
     /// off and the backend returns its native 403, which surfaces the
     /// missing-CSRF condition rather than masking it with a synthetic
     /// header.
-    static func attachCSRFHeader(to request: inout URLRequest, method: String) {
-        guard let url = request.url, let token = csrfToken(for: url, method: method) else { return }
+    static func attachCSRFHeader(
+        to request: inout URLRequest,
+        method: String,
+        cookieStorage: HTTPCookieStorage? = .shared
+    ) {
+        guard let url = request.url,
+              let token = csrfToken(for: url, method: method, cookieStorage: cookieStorage) else {
+            return
+        }
         request.setValue(token, forHTTPHeaderField: AppConfig.HTTPHeader.xCSRFToken)
     }
 
     /// The CSRF token a request with ``method`` to ``url`` must carry,
-    /// or `nil` for a safe method or when no token cookie is stored.
-    static func csrfToken(for url: URL, method: String) -> String? {
+    /// read from ``cookieStorage``, the jar the request itself uses; or
+    /// `nil` for a safe method or when no token cookie is stored.
+    static func csrfToken(for url: URL, method: String, cookieStorage: HTTPCookieStorage?) -> String? {
         guard !Self.isSafeMethod(method) else { return nil }
-        let cookies = HTTPCookieStorage.shared.cookies(for: url) ?? []
+        let cookies = cookieStorage?.cookies(for: url) ?? []
         guard let csrf = cookies.first(where: { $0.name == AppConfig.CookieName.csrfToken }),
               !csrf.value.isEmpty else {
             return nil
@@ -113,10 +121,11 @@ final class APIClient: Sendable, APIClientProtocol {
         replayOf pin: SessionPin? = nil
     ) async throws -> (data: Data, statusCode: Int) {
         /// The session is pinned before anything is built: one auth
-        /// call returns the pin together with the URL, cookies and CSRF
-        /// token, so no session change can slip in between them. A
-        /// replay carries the original request's pin and gets its
-        /// credentials only while that pin is still current.
+        /// call returns the pin together with the URL and CSRF token, so
+        /// no session change can slip in between them. A replay carries
+        /// the original request's pin and is built only while that pin
+        /// is still current. Cookies stay with URLSession's automatic
+        /// handling, from the same jar the CSRF token is read from.
         let target = RequestTarget(
             endpoint: endpoint,
             method: method,
@@ -139,10 +148,6 @@ final class APIClient: Sendable, APIClientProtocol {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue(AppConfig.ContentType.json, forHTTPHeaderField: AppConfig.HTTPHeader.contentType)
-        request.httpShouldHandleCookies = false
-        for (field, value) in context.cookieHeaders {
-            request.setValue(value, forHTTPHeaderField: field)
-        }
         if let csrfToken = context.csrfToken {
             request.setValue(csrfToken, forHTTPHeaderField: AppConfig.HTTPHeader.xCSRFToken)
         }
@@ -164,7 +169,6 @@ final class APIClient: Sendable, APIClientProtocol {
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.invalidResponse
         }
-        storeCookies(from: httpResponse)
         /// A replay's answer counts only if its session is still the
         /// one it was sent for; otherwise it is dropped like any other
         /// superseded work.
@@ -204,19 +208,6 @@ final class APIClient: Sendable, APIClientProtocol {
         }
 
         return (data, httpResponse.statusCode)
-    }
-
-    /// Requests send their cookies explicitly, so URLSession does not
-    /// store a response's ``Set-Cookie`` headers either; this does.
-    private func storeCookies(from response: HTTPURLResponse) {
-        guard let url = response.url,
-              let storage = session.configuration.httpCookieStorage,
-              let fields = response.allHeaderFields as? [String: String] else {
-            return
-        }
-        let cookies = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url)
-        guard !cookies.isEmpty else { return }
-        storage.setCookies(cookies, for: url, mainDocumentURL: nil)
     }
 
     /// Map a non-2xx response to the typed error the ViewModels surface.
