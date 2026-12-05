@@ -19,6 +19,11 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its cookies.
 - Signing out now always deletes the stored session cookies, so a sign-out made
   while offline is not undone by the next launch.
+- Sign-in, session refresh, session restore and sign-out no longer follow any
+  redirect, and other API calls no longer follow a redirect to a different
+  origin. A response that comes from a different origin is rejected. Another
+  backend can no longer hand the app a session, and a refused redirect can
+  neither change the stored session cookies nor sign the user out (#248).
 
 ## [4.0.0] — 2026-12-03
 
