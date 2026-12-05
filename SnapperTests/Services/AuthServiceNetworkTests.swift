@@ -1075,6 +1075,30 @@ final class AuthServiceNetworkTests: XCTestCase {
         XCTAssertNil(service.getWsToken())
     }
 
+    /// After a wallet-not-found 404 the wallet is recorded as rejected
+    /// for the session: a later select of it sends no request, and a
+    /// session change forgets the rejection.
+    func testRejectedWalletHintIsNeverSentAgainInSession() async throws {
+        let (service, appState, _) = makeWalletHintService()
+        let refreshes = RefreshLog()
+        MockURLProtocol.requestHandler = { request in
+            let index = refreshes.append(Self.readBody(from: request))
+            if index == 1 {
+                return MockURLProtocol.errorResponse(statusCode: 404, message: "wallet not found")
+            }
+            return try Self.walletRefreshResponse(for: request, wsToken: "recovered-ws-token")
+        }
+
+        let first = await service.selectActiveWallet("w-gone")
+        let second = await service.selectActiveWallet("w-gone")
+
+        XCTAssertFalse(first)
+        XCTAssertFalse(second)
+        XCTAssertEqual(refreshes.hints, ["w-gone", nil])
+        XCTAssertEqual(appState.rejectedWalletIds, ["w-gone"])
+        XCTAssertTrue(service.isAuthenticated)
+    }
+
     private func makeWalletHintService() -> (AuthService, AppState, UserDefaults) {
         let suiteName = "test.AuthServiceNetworkTests.hint.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

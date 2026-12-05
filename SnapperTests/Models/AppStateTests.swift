@@ -61,6 +61,86 @@ final class AppStateTests: XCTestCase {
         XCTAssertNil(defaults.string(forKey: Self.walletKey))
     }
 
+    /// Evicting a wallet removes it, clears a selection that points at
+    /// it, and increments the version so that loads still in flight
+    /// discard their responses.
+    func testEvictWalletRemovesWalletClearsSelectionAndBumpsVersion() {
+        let defaults = makeIsolatedDefaults()
+        let state = AppState(userDefaults: defaults)
+        state.availableWallets = [makeWallet("wallet-a"), makeWallet("wallet-b")]
+        state.selectedWalletPublicId = "wallet-a"
+        let versionBefore = state.walletListVersion
+        let sessionBefore = state.walletSessionVersion
+
+        state.evictWallet("wallet-a")
+
+        XCTAssertEqual(state.availableWallets.map(\.publicId), ["wallet-b"])
+        XCTAssertNil(state.selectedWalletPublicId)
+        XCTAssertNil(defaults.string(forKey: Self.walletKey))
+        XCTAssertNotEqual(state.walletListVersion, versionBefore)
+        XCTAssertEqual(state.walletSessionVersion, sessionBefore, "An eviction is not a session change")
+    }
+
+    /// An evicted wallet stays out of every later cache write in the
+    /// same session, and a session change forgets the rejection.
+    func testRejectedWalletIsFilteredFromCacheUntilSessionChange() {
+        let state = AppState(userDefaults: makeIsolatedDefaults())
+        state.evictWallet("wallet-a")
+        XCTAssertEqual(state.rejectedWalletIds, ["wallet-a"])
+
+        state.availableWallets = [makeWallet("wallet-a"), makeWallet("wallet-b")]
+        XCTAssertEqual(state.availableWallets.map(\.publicId), ["wallet-b"])
+
+        state.resetWalletsForSessionChange()
+        XCTAssertTrue(state.rejectedWalletIds.isEmpty)
+        state.availableWallets = [makeWallet("wallet-a")]
+        XCTAssertEqual(state.availableWallets.map(\.publicId), ["wallet-a"])
+    }
+
+    func testEvictWalletKeepsUnrelatedSelection() {
+        let state = AppState(userDefaults: makeIsolatedDefaults())
+        state.availableWallets = [makeWallet("wallet-a"), makeWallet("wallet-b")]
+        state.selectedWalletPublicId = "wallet-b"
+
+        state.evictWallet("wallet-a")
+
+        XCTAssertEqual(state.selectedWalletPublicId, "wallet-b")
+    }
+
+    /// A session change clears the cached list and increments the
+    /// version, but keeps the persisted selection for the next login to
+    /// revalidate.
+    func testResetWalletsForSessionChangeKeepsSelectionAndBumpsVersion() {
+        let defaults = makeIsolatedDefaults()
+        let state = AppState(userDefaults: defaults)
+        state.availableWallets = [makeWallet("wallet-a")]
+        state.selectedWalletPublicId = "wallet-a"
+        let versionBefore = state.walletListVersion
+        let sessionBefore = state.walletSessionVersion
+
+        state.resetWalletsForSessionChange()
+
+        XCTAssertTrue(state.availableWallets.isEmpty)
+        XCTAssertEqual(state.selectedWalletPublicId, "wallet-a")
+        XCTAssertEqual(defaults.string(forKey: Self.walletKey), "wallet-a")
+        XCTAssertNotEqual(state.walletListVersion, versionBefore)
+        XCTAssertNotEqual(state.walletSessionVersion, sessionBefore)
+    }
+
+    private func makeWallet(_ publicId: String) -> WalletInfo {
+        WalletInfo(
+            type: "wallet_info",
+            sequenceId: 1,
+            publicId: publicId,
+            timestamp: Date(timeIntervalSince1970: 0),
+            sessionId: "test-session",
+            topic: nil,
+            label: publicId,
+            description: nil,
+            isPaper: false
+        )
+    }
+
     func testFinancialColorPreferenceDefaultsToAuto() {
         let defaults = makeIsolatedDefaults()
         let state = AppState(userDefaults: defaults)

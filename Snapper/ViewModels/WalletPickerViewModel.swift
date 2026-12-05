@@ -64,14 +64,29 @@ final class WalletPickerViewModel {
     /// selection is cached, and stamps `loadError` on failure. The
     /// success path also clears any prior `loadError` so the menu
     /// recovers cleanly.
+    ///
+    /// A response requested before an eviction or a session change is
+    /// never committed. The list is fetched again once after an eviction
+    /// in the same session. If no current list can be obtained,
+    /// `loadError` is set so an empty picker offers Retry instead of a
+    /// dead-end "Wallets unavailable" label.
     func loadWallets() async {
         isLoading = true
         defer { isLoading = false }
         do {
-            let wallets = try await api.fetchWallets()
+            guard let wallets = try await appState.fetchCurrentWalletList(using: api) else {
+                logger.info("Discarding a wallet list that was requested before an eviction or a session change")
+                loadError = .invalidResponse
+                return
+            }
             appState.availableWallets = wallets
             loadError = nil
-            if appState.selectedWalletPublicId == nil, let first = wallets.first {
+            let visible = appState.availableWallets
+            if let selected = appState.selectedWalletPublicId,
+               !visible.contains(where: { $0.publicId == selected }) {
+                appState.selectedWalletPublicId = nil
+            }
+            if appState.selectedWalletPublicId == nil, let first = visible.first {
                 appState.selectedWalletPublicId = first.publicId
             }
         } catch let error as APIError {
@@ -87,9 +102,52 @@ final class WalletPickerViewModel {
         }
     }
 
-    /// Apply or clear the shared wallet selection so other tabs
-    /// re-scope on the next render.
+    /// Load the wallet list, then scope the backend session to the
+    /// resulting selection. The picker runs this one flow both on
+    /// appearance and from Retry, so a fallback selection picked after
+    /// a failed first load also changes the backend scope.
+    ///
+    /// Scoping goes through ``AppState/scopeAutomatically(to:using:)``,
+    /// so pickers that target the same wallet share one request. When
+    /// scoping fails, the selection is rolled back to the last committed
+    /// selection if that wallet is still visible, and cleared otherwise.
+    /// The rollback is skipped when the session was torn down or changed
+    /// (login or logout), when the selection changed while the refresh
+    /// was in flight, or when another scope succeeded after this attempt
+    /// started. In each case the failure says nothing about the current
+    /// selection. For example, a 401 logout empties the wallet list, and
+    /// a rollback would then delete a valid saved preference.
+    func loadAndScope(using scoper: WalletScopeSelecting) async {
+        await loadWallets()
+        guard let publicId = appState.selectedWalletPublicId,
+              appState.availableWallets.contains(where: { $0.publicId == publicId }) else {
+            return
+        }
+        let sessionBeforeScope = appState.walletSessionVersion
+        let commitsBeforeScope = appState.walletScopeCommitVersion
+        if await appState.scopeAutomatically(to: publicId, using: scoper) {
+            return
+        }
+        guard scoper.hasActiveWalletSession,
+              appState.walletSessionVersion == sessionBeforeScope,
+              appState.walletScopeCommitVersion == commitsBeforeScope,
+              appState.selectedWalletPublicId == publicId else {
+            return
+        }
+        let committed = appState.committedWalletPublicId
+        let committedIsVisible = committed.map { id in
+            appState.availableWallets.contains(where: { $0.publicId == id })
+        } ?? false
+        appState.selectedWalletPublicId = committedIsVisible ? committed : nil
+    }
+
+    /// Apply a selection the backend scope confirmed (manual pick), or
+    /// clear the shared selection, so other tabs re-scope on the next
+    /// render.
     func selectWallet(_ publicId: String?) {
+        if let publicId {
+            appState.recordCommittedWalletScope(publicId)
+        }
         appState.selectedWalletPublicId = publicId
     }
     /// Backward-compatible test contract.

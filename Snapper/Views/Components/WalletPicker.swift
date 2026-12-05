@@ -30,7 +30,7 @@ struct WalletPicker: View {
                     Text(LocalizedStringKey("wallet.error.loadFailed"))
                     Text(loadError.localizedDescription)
                     Button(LocalizedStringKey("common.retry")) {
-                        Task { await viewModel.loadWallets() }
+                        Task { await Self.refreshWallets(viewModel: viewModel, scoper: authService) }
                     }
                 } else if viewModel.availableWallets.isEmpty && !viewModel.isLoading {
                     Text(LocalizedStringKey("wallet.picker.unavailable"))
@@ -78,14 +78,18 @@ struct WalletPicker: View {
             if viewModel == nil {
                 viewModel = WalletPickerViewModel(api: appState.apiClient, appState: appState)
             }
-            let previousPublicId = viewModel?.selectedWalletPublicId
-            await viewModel?.loadWallets()
-            if let publicId = viewModel?.selectedWalletPublicId {
-                let didSelect = await authService.selectActiveWallet(publicId)
-                if !didSelect {
-                    viewModel?.selectWallet(previousPublicId)
-                }
+            if let viewModel {
+                await Self.refreshWallets(viewModel: viewModel, scoper: authService)
             }
         }
+    }
+
+    /// The one load-and-scope entry point that appearance and Retry
+    /// both use, so the two paths cannot drift apart again.
+    static func refreshWallets(
+        viewModel: WalletPickerViewModel,
+        scoper: WalletScopeSelecting
+    ) async {
+        await viewModel.loadAndScope(using: scoper)
     }
 }
