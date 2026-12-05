@@ -85,7 +85,7 @@ final class SameOriginRedirectPolicyTests: XCTestCase {
 
         let outcome = await authService.refreshWsToken()
 
-        XCTAssertEqual(outcome, .originRefused)
+        XCTAssertEqual(outcome, .redirectRefused)
         XCTAssertEqual(authService.currentUser?.username, "alice", "The foreign session must not replace the user.")
         XCTAssertTrue(authService.isAuthenticated)
         XCTAssertNil(authService.getWsToken())
@@ -93,30 +93,57 @@ final class SameOriginRedirectPolicyTests: XCTestCase {
         XCTAssertEqual(refreshCookieValues(), ["persisted-cookie"])
     }
 
-    func testColdStartRestoreFollowsSameOriginRedirect() async {
+    func testAuthRequestsRefuseSameOriginRedirect() async {
         let recorder = recorder!
-        let movedPath = "/api/v2/auth/refresh"
         RedirectStubURLProtocol.handler = { request in
             recorder.record(request)
-            if request.url?.path() != movedPath {
-                return .redirect(to: URL(string: "https://backend.example\(movedPath)")!, statusCode: 307, headers: [:])
+            if request.url?.path().hasPrefix("/api/v2") == true {
+                return .respond(Self.refreshSuccess(for: request, username: "alice", setCookie: "rotated-cookie"))
             }
-            return .respond(Self.refreshSuccess(for: request, username: "alice", setCookie: "rotated-cookie"))
+            let moved = "https://backend.example/api/v2\(request.url?.path().dropFirst(4) ?? "")"
+            return .redirect(to: URL(string: moved)!, statusCode: 307, headers: [:])
         }
 
         let restored = await authService.restoreSession()
+        authService.currentUser = Self.signedInUser()
+        authService.isAuthenticated = true
+        let outcome = await authService.refreshWsToken()
 
-        XCTAssertTrue(restored)
-        XCTAssertTrue(authService.isAuthenticated)
-        XCTAssertEqual(authService.currentUser?.username, "alice")
-        XCTAssertEqual(authService.getWsToken(), "ws-alice")
-        XCTAssertEqual(recorder.hosts, ["backend.example", "backend.example"])
-        XCTAssertEqual(
-            recorder.cookieHeaders,
-            ["refresh_token=persisted-cookie", "refresh_token=persisted-cookie"],
-            "The redirected request must still carry the stored session cookie."
-        )
-        XCTAssertEqual(refreshCookieValues(), ["rotated-cookie"])
+        XCTAssertFalse(restored)
+        XCTAssertEqual(outcome, .redirectRefused)
+        XCTAssertTrue(authService.isAuthenticated, "A refused auth redirect must not log the user out.")
+        XCTAssertEqual(recorder.count, 2, "Auth redirects are never followed, not even on the same origin.")
+        XCTAssertEqual(refreshCookieValues(), ["persisted-cookie"])
+    }
+
+    func testAPIClientFollowsSameOriginRedirect() async throws {
+        let recorder = recorder!
+        RedirectStubURLProtocol.handler = { request in
+            recorder.record(request)
+            if request.url?.path().hasPrefix("/api/v2") == true {
+                let body: [String: Any] = [
+                    "sequence_id": 1,
+                    "public_id": "01961234-5678-7000-8000-000000002484",
+                    "timestamp": "2026-12-05T10:00:00Z",
+                    "session_id": "session-248",
+                    "payload": ["kraken"],
+                    "count": 1
+                ]
+                return .respond((
+                    Self.emptyResponse(for: request, statusCode: 200),
+                    try? JSONSerialization.data(withJSONObject: body)
+                ))
+            }
+            let moved = "https://backend.example/api/v2\(request.url?.path().dropFirst(4) ?? "")"
+            return .redirect(to: URL(string: moved)!, statusCode: 307, headers: [:])
+        }
+        let auth = FakeAuthService()
+        let client = APIClient(session: session, authService: auth, apiBaseURLProvider: { Self.backendBaseURL })
+
+        let exchanges = try await client.fetchExchanges()
+
+        XCTAssertEqual(exchanges, ["kraken"])
+        XCTAssertEqual(recorder.count, 2)
     }
 
     func testColdStartRestoreRejectsResponseFromAnotherOrigin() async {
@@ -202,7 +229,7 @@ final class SameOriginRedirectPolicyTests: XCTestCase {
             _ = try await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL")
             XCTFail("A refused redirect must fail the call")
         } catch {
-            XCTAssertTrue(error is CrossOriginResponse, "Unexpected error: \(error)")
+            XCTAssertTrue(error is RedirectRefused, "Unexpected error: \(error)")
             XCTAssertEqual(recorder.hosts, ["backend.example"])
         }
         let logoutCalls = await auth.logoutCalls
@@ -224,7 +251,7 @@ final class SameOriginRedirectPolicyTests: XCTestCase {
         do {
             _ = try await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL")
             XCTFail("A response from another origin must be rejected")
-        } catch is CrossOriginResponse {
+        } catch is RedirectRefused {
         } catch {
             XCTFail("Unexpected error: \(error)")
         }
@@ -258,7 +285,7 @@ final class SameOriginRedirectPolicyTests: XCTestCase {
 
         let outcome = await authService.refreshWsToken()
 
-        XCTAssertEqual(outcome, .originRefused)
+        XCTAssertEqual(outcome, .redirectRefused)
         XCTAssertEqual(refreshCookieValues(), ["persisted-cookie"])
     }
 
@@ -282,10 +309,13 @@ final class SameOriginRedirectPolicyTests: XCTestCase {
     /// whose ``Set-Cookie`` expires the refresh cookie leaves the stored
     /// cookie intact on token refresh, restore and login.
     func testRefusedLoopbackRedirectLeavesStoredRefreshCookieIntact() async throws {
-        let server = try LoopbackHTTPServer { port in
-            "HTTP/1.1 307 Temporary Redirect\r\n"
-                + "Location: http://127.0.0.1:\(port &+ 1)/api/auth/refresh\r\n"
-                + "Set-Cookie: \(Self.expiringRefreshCookieHeader)\r\n"
+        let server = try LoopbackHTTPServer { port, _ in
+            (
+                "HTTP/1.1 307 Temporary Redirect\r\n"
+                    + "Location: http://127.0.0.1:\(port &+ 1)/api/auth/refresh\r\n"
+                    + "Set-Cookie: \(Self.expiringRefreshCookieHeader)\r\n",
+                Data()
+            )
         }
         let port = try await server.start()
         defer { server.stop() }
@@ -310,7 +340,7 @@ final class SameOriginRedirectPolicyTests: XCTestCase {
         service.currentUser = Self.signedInUser()
         service.isAuthenticated = true
         let outcome = await service.refreshWsToken()
-        XCTAssertEqual(outcome, .originRefused)
+        XCTAssertEqual(outcome, .redirectRefused)
         XCTAssertEqual(storedValues(), ["persisted-cookie"], "refresh")
         XCTAssertTrue(service.isAuthenticated)
 
@@ -387,7 +417,7 @@ final class SameOriginRedirectPolicyTests: XCTestCase {
             _ = try await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL")
             XCTFail("A refused refresh must fail the call")
         } catch {
-            XCTAssertTrue(error is CrossOriginResponse, "Unexpected error: \(error)")
+            XCTAssertTrue(error is RedirectRefused, "Unexpected error: \(error)")
         }
 
         XCTAssertTrue(authService.isAuthenticated, "A refused refresh must not log the user out.")
@@ -396,19 +426,19 @@ final class SameOriginRedirectPolicyTests: XCTestCase {
         XCTAssertEqual(refreshCookieValues(), ["persisted-cookie"])
     }
 
-    func testOriginRefusedRefreshDuringRESTRecoveryDoesNotLogOut() async {
+    func testRedirectRefusedRefreshDuringRESTRecoveryDoesNotLogOut() async {
         RedirectStubURLProtocol.handler = { request in
             .respond((Self.emptyResponse(for: request, statusCode: 401), nil))
         }
         let auth = FakeAuthService()
-        await auth.setNextOutcome(.originRefused)
+        await auth.setNextOutcome(.redirectRefused)
         let client = APIClient(session: session, authService: auth, apiBaseURLProvider: { Self.backendBaseURL })
 
         do {
             _ = try await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL")
             XCTFail("A refused refresh must fail the call")
         } catch {
-            XCTAssertTrue(error is CrossOriginResponse, "Unexpected error: \(error)")
+            XCTAssertTrue(error is RedirectRefused, "Unexpected error: \(error)")
         }
         let fetchCalls = await auth.fetchCalls
         let logoutCalls = await auth.logoutCalls
@@ -416,17 +446,17 @@ final class SameOriginRedirectPolicyTests: XCTestCase {
         XCTAssertEqual(logoutCalls, 0)
     }
 
-    func testOriginRefusedRefreshDuringWebSocketHandshakeDoesNotLogOut() async {
+    func testRedirectRefusedRefreshDuringWebSocketHandshakeDoesNotLogOut() async {
         await assertWebSocketRefusalKeepsSession(frameType: "auth_required")
     }
 
-    func testOriginRefusedRefreshDuringWebSocketReauthDoesNotLogOut() async {
+    func testRedirectRefusedRefreshDuringWebSocketReauthDoesNotLogOut() async {
         await assertWebSocketRefusalKeepsSession(frameType: "reauth_required")
     }
 
     private func assertWebSocketRefusalKeepsSession(frameType: String) async {
         let auth = FakeAuthService()
-        await auth.setNextOutcome(.originRefused)
+        await auth.setNextOutcome(.redirectRefused)
         let socket = FakeWebSocketTask()
         var scheduledReconnects = 0
         let manager = WebSocketManager(
@@ -449,6 +479,134 @@ final class SameOriginRedirectPolicyTests: XCTestCase {
         XCTAssertEqual(manager.connectionState, .disconnected)
         XCTAssertEqual(socket.cancelCount, 1, "The socket is dropped like any transient failure.")
         XCTAssertEqual(scheduledReconnects, 1, "The usual backoff reconnect takes over.")
+    }
+
+    func testWebSocketStopsReconnectingAfterRepeatedRedirectRefusals() async {
+        let auth = FakeAuthService()
+        await auth.setNextOutcome(.redirectRefused)
+        let sockets = (0..<6).map { _ in FakeWebSocketTask() }
+        let scheduler = ScheduledReconnects()
+        let manager = WebSocketManager(
+            authService: auth,
+            taskFactory: FakeWebSocketTaskFactory(tasks: sockets),
+            sleeper: FakeSleeper(),
+            webSocketURLProvider: { "wss://backend.example/api/ws" },
+            reconnectScheduler: { _, workItem in scheduler.items.append(workItem) }
+        )
+        let authRequired = URLSessionWebSocketTask.Message.string(#"{"type":"auth_required"}"#)
+
+        manager.connect()
+        for round in 1...3 {
+            manager.handleRawMessage(authRequired)
+            await waitUntil { manager.connectionState == .disconnected }
+            if round < 3 {
+                XCTAssertEqual(scheduler.items.count, round)
+                scheduler.items.last?.perform()
+                await waitUntil { manager.connectionState == .connecting }
+            }
+        }
+
+        XCTAssertEqual(scheduler.items.count, 2, "The third refusal in a row must not schedule another reconnect.")
+        XCTAssertEqual(manager.connectionState, .disconnected)
+        let fetchCalls = await auth.fetchCalls
+        let logoutCalls = await auth.logoutCalls
+        XCTAssertEqual(fetchCalls, 3)
+        XCTAssertEqual(logoutCalls, 0, "Refusals never log the user out.")
+
+        manager.disconnect()
+        manager.connect()
+        manager.handleRawMessage(authRequired)
+        await waitUntil { scheduler.items.count == 3 }
+        XCTAssertEqual(scheduler.items.count, 3, "disconnect() resets the refusal counter for the next foreground.")
+        manager.disconnect()
+    }
+
+    /// The refresh response has fully arrived, but its main-actor
+    /// continuation has not run yet when logout signs out locally. The
+    /// main thread is held until the response is delivered, then logout
+    /// runs synchronously ahead of the queued continuation.
+    func testLogoutDuringRefreshResponseDoesNotReinstallRotatedCookie() async {
+        let service = authService!
+        RedirectStubURLProtocol.handler = { request in
+            guard request.url?.path().hasSuffix(AppConfig.Endpoints.refresh) == true else {
+                return .respond((Self.emptyResponse(for: request, statusCode: 200), nil))
+            }
+            let delivered = DispatchSemaphore(value: 0)
+            DispatchQueue.main.async {
+                delivered.wait()
+                Thread.sleep(forTimeInterval: 0.2)
+                MainActor.assumeIsolated {
+                    _ = Task.immediate { await service.logout() }
+                }
+            }
+            return .respondThen(
+                Self.refreshSuccess(for: request, username: "alice", setCookie: "rotated-cookie"),
+                { delivered.signal() }
+            )
+        }
+        authService.currentUser = Self.signedInUser()
+        authService.isAuthenticated = true
+
+        let outcome = await authService.refreshWsToken()
+        await authService.logout()
+
+        XCTAssertEqual(outcome, .failed)
+        XCTAssertFalse(authService.isAuthenticated)
+        XCTAssertEqual(refreshCookieValues(), [], "A refresh that logout superseded must not reinstall its cookie.")
+    }
+
+    /// Login over a real socket sets the access, refresh and CSRF
+    /// cookies; the next mutating REST call carries the access cookie
+    /// and the matching ``X-CSRF-Token`` header. ``APIClient`` reads the
+    /// CSRF cookie from the shared store, so the session uses it too.
+    func testLoopbackLoginCookiesReachNextMutatingRequest() async throws {
+        let loginBody = Self.refreshSuccess(
+            for: URLRequest(url: URL(string: "http://127.0.0.1/")!),
+            username: "alice",
+            setCookie: nil
+        ).1 ?? Data()
+        let server = try LoopbackHTTPServer { _, request in
+            if request.hasPrefix("POST /api\(AppConfig.Endpoints.login) ") {
+                return (
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                        + "Set-Cookie: access_token=access-1; Path=/; HttpOnly\r\n"
+                        + "Set-Cookie: refresh_token=refresh-1; Path=/; Max-Age=604800; HttpOnly\r\n"
+                        + "Set-Cookie: csrf_token=csrf-1; Path=/\r\n",
+                    loginBody
+                )
+            }
+            return ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n", Data("{}".utf8))
+        }
+        let port = try await server.start()
+        let baseURL = "http://127.0.0.1:\(port)/api"
+        let shared = HTTPCookieStorage.shared
+        func clearLoopbackCookies() {
+            for cookie in shared.cookies ?? [] where cookie.domain == "127.0.0.1" {
+                shared.deleteCookie(cookie)
+            }
+        }
+        clearLoopbackCookies()
+        defer {
+            server.stop()
+            clearLoopbackCookies()
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = shared
+        let loopbackSession = URLSession(configuration: configuration)
+        let state = appState!
+        let service = AuthService(session: loopbackSession, apiBaseURLProvider: { baseURL }, appStateProvider: { state })
+        let client = APIClient(session: loopbackSession, authService: service, apiBaseURLProvider: { baseURL })
+
+        await service.login(username: "alice", password: "secret")
+        XCTAssertTrue(service.isAuthenticated)
+        _ = try? await client.updateDefaultLanguage("en")
+
+        let update = try XCTUnwrap(server.requests.last)
+        XCTAssertTrue(update.hasPrefix("POST /api\(AppConfig.Endpoints.updateMe) "), update)
+        let headers = update.lowercased()
+        XCTAssertTrue(headers.contains("access_token=access-1"), update)
+        XCTAssertTrue(headers.contains("csrf_token=csrf-1"), update)
+        XCTAssertTrue(headers.contains("x-csrf-token: csrf-1"), update)
     }
 
     func testSameOriginComparesSchemeHostAndEffectivePort() {
@@ -478,6 +636,12 @@ final class SameOriginRedirectPolicyTests: XCTestCase {
             URL(string: "http://[::1]:8000/a")!,
             URL(string: "http://[::2]:8000/a")!
         ))
+    }
+
+    private func waitUntil(_ condition: @MainActor () -> Bool) async {
+        for _ in 0..<500 where !condition() {
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
     }
 
     private func refreshCookieValues() -> [String] {
@@ -576,10 +740,18 @@ final class SameOriginRedirectPolicyTests: XCTestCase {
     }
 }
 
+/// Reconnect work items the manager scheduled, in order.
+@MainActor
+private final class ScheduledReconnects {
+    var items: [DispatchWorkItem] = []
+}
+
 /// What ``RedirectStubURLProtocol`` does with one request.
 enum RedirectStubReply {
     case redirect(to: URL, statusCode: Int, headers: [String: String])
     case respond((HTTPURLResponse, Data?))
+    /// Respond, then run the closure once the response is fully delivered.
+    case respondThen((HTTPURLResponse, Data?), @Sendable () -> Void)
 }
 
 /// URLProtocol stub that can answer with an HTTP redirect, so the URL
@@ -625,12 +797,19 @@ final class RedirectStubURLProtocol: URLProtocol {
             client?.urlProtocol(self, didReceive: redirectResponse, cacheStoragePolicy: .notAllowed)
             client?.urlProtocolDidFinishLoading(self)
         case let .respond((response, data)):
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            if let data {
-                client?.urlProtocol(self, didLoad: data)
-            }
-            client?.urlProtocolDidFinishLoading(self)
+            deliver(response, data)
+        case let .respondThen((response, data), afterDelivery):
+            deliver(response, data)
+            afterDelivery()
         }
+    }
+
+    private func deliver(_ response: HTTPURLResponse, _ data: Data?) {
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if let data {
+            client?.urlProtocol(self, didLoad: data)
+        }
+        client?.urlProtocolDidFinishLoading(self)
     }
 
     override func stopLoading() {}
@@ -648,6 +827,10 @@ private final class RedirectRequestRecorder: @unchecked Sendable {
 
     var hosts: [String?] {
         lock.withLock { requests.map { $0.url?.host() } }
+    }
+
+    var count: Int {
+        lock.withLock { requests.count }
     }
 
     var cookieHeaders: [String?] {

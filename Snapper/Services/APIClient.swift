@@ -145,8 +145,8 @@ final class APIClient: Sendable, APIClientProtocol {
             switch await authService.refreshWsToken() {
             case .token:
                 return try await self.transport(endpoint: endpoint, method: method, body: body, isRetry: true)
-            case .originRefused:
-                throw CrossOriginResponse()
+            case .redirectRefused:
+                throw RedirectRefused()
             case .failed:
                 await authService.logout()
                 throw APIError.httpError(401)

@@ -8,28 +8,35 @@ import Foundation
 /// that would let another backend answer with a valid session, and the
 /// app would apply that user and its cookies.
 ///
-/// Scope: the policy covers every REST call, not only the auth routes.
-/// ``AuthService`` and ``APIClient`` both send through
-/// ``URLSession/sameOriginData(for:)``. The backend never redirects an
-/// API call to another origin, so refusing such redirects cannot break
-/// a working request, and one rule for every call also keeps CSRF
-/// headers and request bodies from being forwarded to another host.
+/// Scope: every REST call goes through this policy, in one of two
+/// modes.
 ///
-/// Two checks, both on scheme, host and port:
+/// - Auth requests (login, refresh, the cold-start restore and its
+///   retry, logout) use ``URLSession/authData(for:)``, which refuses
+///   every redirect, same-origin included. The backend never redirects
+///   them. Because they send their cookies by hand, a followed redirect
+///   would forward a ``Cookie`` header that was scoped to the original
+///   path.
+/// - Every other ``APIClient`` call uses
+///   ``URLSession/sameOriginData(for:)``, which follows same-origin
+///   redirects with URLSession's automatic cookie handling, and refuses
+///   any redirect that leaves the origin.
 ///
-/// - A redirect whose target leaves the origin of the task's original
-///   request is not followed. Same-origin redirects proceed.
-/// - The final response URL must have the requested origin.
-///
-/// Both outcomes throw ``CrossOriginResponse`` from
-/// ``URLSession/sameOriginData(for:)`` before the caller reads the
-/// status, body or headers, so nothing from that response is applied.
-/// The refusal says nothing about the session itself: callers treat it
-/// as a transient failure and never sign the user out because of it.
-/// Auth requests also handle cookies themselves (see ``AuthService``),
-/// so a refused redirect's ``Set-Cookie`` cannot reach the cookie store.
+/// In both modes the final response URL must have the requested origin
+/// (scheme, host and port). A refused redirect or a foreign final URL
+/// throws ``RedirectRefused`` before the caller reads the status, body
+/// or headers, so nothing from that response is applied. The refusal
+/// says nothing about the session itself: callers treat it as a
+/// transient failure and never sign the user out because of it.
 final class SameOriginRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
-    static let shared = SameOriginRedirectPolicy()
+    static let shared = SameOriginRedirectPolicy(allowsSameOriginRedirects: true)
+    static let noRedirects = SameOriginRedirectPolicy(allowsSameOriginRedirects: false)
+
+    private let allowsSameOriginRedirects: Bool
+
+    private init(allowsSameOriginRedirects: Bool) {
+        self.allowsSameOriginRedirects = allowsSameOriginRedirects
+    }
 
     func urlSession(
         _ session: URLSession,
@@ -38,7 +45,8 @@ final class SameOriginRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable
         newRequest request: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
-        guard let originalURL = task.originalRequest?.url,
+        guard allowsSameOriginRedirects,
+              let originalURL = task.originalRequest?.url,
               let targetURL = request.url,
               Self.isSameOrigin(originalURL, targetURL) else {
             completionHandler(nil)
@@ -96,34 +104,49 @@ final class SameOriginRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable
     }
 }
 
-/// A response that ``SameOriginRedirectPolicy`` refused: a redirect to
-/// another origin, or a final URL on another origin. It is a transport
+/// A response that ``SameOriginRedirectPolicy`` refused: a redirect it
+/// did not follow, or a final URL on another origin. It is a transport
 /// failure of that one call, not a statement about the session.
-struct CrossOriginResponse: LocalizedError {
+struct RedirectRefused: LocalizedError {
     var errorDescription: String? {
         URLError(.badServerResponse).localizedDescription
     }
 }
 
 extension URLSession {
-    /// ``data(for:)`` under ``SameOriginRedirectPolicy``. Throws
-    /// ``CrossOriginResponse`` when a redirect to another origin was
-    /// refused or when the final URL has another origin than
-    /// ``request``.
+    /// ``data(for:)`` for non-auth calls: same-origin redirects are
+    /// followed, others refused. Throws ``RedirectRefused`` when a
+    /// redirect to another origin was refused or when the final URL has
+    /// another origin than ``request``.
     func sameOriginData(for request: URLRequest) async throws -> (Data, URLResponse) {
         let (data, response) = try await data(for: request, delegate: SameOriginRedirectPolicy.shared)
-        guard let requestedURL = request.url,
-              let responseURL = response.url,
-              SameOriginRedirectPolicy.isSameOrigin(requestedURL, responseURL),
-              !Self.isRefusedRedirect(response) else {
-            throw CrossOriginResponse()
+        guard Self.isFromRequestedOrigin(response, request: request),
+              !Self.isRefusedCrossOriginRedirect(response) else {
+            throw RedirectRefused()
         }
         return (data, response)
     }
 
+    /// ``data(for:)`` for auth calls: no redirect is followed. Throws
+    /// ``RedirectRefused`` for any 3xx and for a final URL on another
+    /// origin than ``request``.
+    func authData(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let (data, response) = try await data(for: request, delegate: SameOriginRedirectPolicy.noRedirects)
+        let isRedirect = (response as? HTTPURLResponse).map { (300..<400).contains($0.statusCode) } ?? false
+        guard Self.isFromRequestedOrigin(response, request: request), !isRedirect else {
+            throw RedirectRefused()
+        }
+        return (data, response)
+    }
+
+    private static func isFromRequestedOrigin(_ response: URLResponse, request: URLRequest) -> Bool {
+        guard let requestedURL = request.url, let responseURL = response.url else { return false }
+        return SameOriginRedirectPolicy.isSameOrigin(requestedURL, responseURL)
+    }
+
     /// A redirect that reaches the caller was not followed. One whose
     /// ``Location`` points at another origin was refused by the policy.
-    private static func isRefusedRedirect(_ response: URLResponse) -> Bool {
+    private static func isRefusedCrossOriginRedirect(_ response: URLResponse) -> Bool {
         guard let http = response as? HTTPURLResponse,
               (300..<400).contains(http.statusCode),
               let responseURL = http.url,
