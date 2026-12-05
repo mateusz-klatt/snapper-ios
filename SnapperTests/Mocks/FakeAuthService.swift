@@ -17,9 +17,20 @@ actor FakeAuthService: AuthRefreshing {
         self.nextToken = token
     }
 
-    func fetchFreshWsToken() async -> String? {
+    /// When set, ``refreshWsToken()`` reports this outcome instead of
+    /// deriving one from ``nextToken``.
+    var nextOutcome: WsTokenRefresh?
+
+    func setNextOutcome(_ outcome: WsTokenRefresh?) {
+        self.nextOutcome = outcome
+    }
+
+    func refreshWsToken() async -> WsTokenRefresh {
         fetchCalls += 1
-        return nextToken
+        if let nextOutcome {
+            return nextOutcome
+        }
+        return nextToken.map(WsTokenRefresh.token) ?? .failed
     }
 
     func logout() async {

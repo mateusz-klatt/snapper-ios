@@ -44,6 +44,15 @@ class WebSocketManager: ObservableObject {
     /// client rather than just flipping `shouldReconnect = false` and
     /// hoping the already-queued closure respects it.
     private var reconnectWorkItem: DispatchWorkItem?
+    /// Consecutive token refreshes refused by ``SameOriginRedirectPolicy``.
+    /// Each refusal drops the socket for a backoff reconnect; after
+    /// ``maxConsecutiveRedirectRefusals`` the manager stops reconnecting
+    /// and stays ``.disconnected`` while the user stays signed in. Reset
+    /// by a completed handshake and by ``disconnect()``, which runs on
+    /// backgrounding, backend changes and logout, so the next foreground
+    /// ``connect()`` starts fresh.
+    private var consecutiveRedirectRefusals = 0
+    private let maxConsecutiveRedirectRefusals = 3
 
     /// Confirmed subscriptions — survive reconnects so the dispatcher can
     /// replay them on the next `auth_complete`.
@@ -119,6 +128,7 @@ class WebSocketManager: ObservableObject {
     /// reauth path where ``disconnect()`` is not invoked.
     func disconnect() {
         shouldReconnect = false
+        consecutiveRedirectRefusals = 0
         intentionalDisconnect = true
         reconnectAttempts = 0
         pingTimer?.invalidate()
@@ -355,6 +365,7 @@ class WebSocketManager: ObservableObject {
     /// drives proactive refresh).
     private func handleAuthComplete(data: Data, rawJSON: [String: Any]) {
         reconnectAttempts = 0
+        consecutiveRedirectRefusals = 0
         connectionState = .connected
 
         let decoder = JSONDecoder()
@@ -547,25 +558,65 @@ class WebSocketManager: ObservableObject {
     }
 
     private func performAuthentication() async {
-        let token = await authService.fetchFreshWsToken()
+        let refresh = await authService.refreshWsToken()
         guard isLiveSession else { return }
-        guard let token = token else {
+        switch refresh {
+        case .token(let token):
+            sendEnvelope(["type": "authenticate", "ws_token": token], counter: .control)
+        case .redirectRefused:
+            logger.error("ws_token refresh for WebSocket auth was refused (redirect or foreign origin) — reconnecting later")
+            dropSocketForTransientRefreshFailure()
+        case .superseded:
+            logger.info("ws_token refresh for WebSocket auth was superseded by a session change — reconnecting later")
+            dropSocket()
+        case .failed:
             logger.error("Failed to get ws_token for WebSocket auth — forcing logout")
             await enterAuthFailedAndLogout(reason: LocaleStrings.localized("errors.websocket.tokenRefresh", in: AppState.shared.locale.catalogLanguage))
-            return
         }
-        sendEnvelope(["type": "authenticate", "ws_token": token], counter: .control)
     }
 
     private func performReauthentication() async {
-        let token = await authService.fetchFreshWsToken()
+        let refresh = await authService.refreshWsToken()
         guard isLiveSession else { return }
-        guard let token = token else {
+        switch refresh {
+        case .token(let token):
+            sendEnvelope(["type": "reauth", "ws_token": token], counter: .control)
+        case .redirectRefused:
+            logger.error("ws_token refresh for reauth was refused (redirect or foreign origin) — reconnecting later")
+            dropSocketForTransientRefreshFailure()
+        case .superseded:
+            logger.info("ws_token refresh for reauth was superseded by a session change — reconnecting later")
+            dropSocket()
+        case .failed:
             logger.error("Failed to get ws_token for reauth — forcing logout")
             await enterAuthFailedAndLogout(reason: LocaleStrings.localized("errors.websocket.tokenRefresh", in: AppState.shared.locale.catalogLanguage))
-            return
         }
-        sendEnvelope(["type": "reauth", "ws_token": token], counter: .control)
+    }
+
+    /// A refresh refused by ``SameOriginRedirectPolicy`` says nothing
+    /// about the session, so it is handled like a dropped socket: the
+    /// socket is closed and the usual backoff reconnect takes over. The
+    /// user stays signed in. A backend that keeps redirecting would
+    /// otherwise loop forever, so reconnecting stops after
+    /// ``maxConsecutiveRedirectRefusals`` refusals in a row.
+    private func dropSocketForTransientRefreshFailure() {
+        consecutiveRedirectRefusals += 1
+        if consecutiveRedirectRefusals >= maxConsecutiveRedirectRefusals {
+            logger.error("ws_token refresh refused \(self.consecutiveRedirectRefusals) times in a row — not reconnecting")
+            shouldReconnect = false
+            reconnectWorkItem?.cancel()
+            reconnectWorkItem = nil
+        }
+        dropSocket()
+    }
+
+    /// Close the socket and hand over to ``handleDisconnection()``,
+    /// which reconnects with backoff while ``shouldReconnect`` holds.
+    private func dropSocket() {
+        let task = webSocketTask
+        webSocketTask = nil
+        task?.cancel(with: .goingAway, reason: nil)
+        handleDisconnection()
     }
 
     /// Terminal auth-failure path. Stops reconnect loop, cancels the
