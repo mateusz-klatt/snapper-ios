@@ -7,7 +7,17 @@ import Foundation
 /// deterministically without hitting a network.
 protocol AuthRefreshing: AnyObject, Sendable {
     func fetchFreshWsToken() async -> String?
+    func fetchWsToken(forHandshake: Bool) async -> WsTokenFetch
     func logout() async
+}
+
+/// Outcome of a WebSocket token fetch. Only ``rejected`` (the backend
+/// refused the session) justifies logging the user out; ``unavailable``
+/// is a transient failure the socket recovers from by reconnecting.
+enum WsTokenFetch: Equatable, Sendable {
+    case token(String)
+    case rejected
+    case unavailable
 }
 
 /// Backend wallet scoping as ``WalletPickerViewModel`` sees it.
