@@ -316,18 +316,34 @@ struct HomeView: View {
         return webSocketManager.connectionState.displayName(in: language)
     }
 
+    /// Localized label for the trader process status pill.
+    ///
+    /// The backend reports the raw ``ProcessStatusStatus`` value
+    /// (``running``, ``not_running``, ``stopped``, ``completed``,
+    /// ``error``). Each one resolves through the
+    /// ``home.traderStatus`` catalog namespace; ``not_running`` and
+    /// ``stopped`` both read "Stopped", matching Android. A value the
+    /// catalog does not know yet falls back to the raw string, as
+    /// Android does, so a new backend status stays visible instead of
+    /// rendering blank.
+    static func traderStatusLabel(_ rawStatus: String, language: CatalogLanguage) -> String {
+        return LocaleStrings.localizedRawValue(
+            rawStatus,
+            namespace: "home.traderStatus",
+            in: language
+        )
+    }
+
     private func systemStatusView(status: SystemStatus) -> some View {
         VStack(spacing: 16) {
             HStack {
                 Text(LocalizedStringKey("home.systemStatus.traderStatus"))
                     .font(.headline)
                 Spacer()
-                Text(status.trader.status)
-                    .font(.caption)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(status.trader.status == "running" ? Color.brandGreen.opacity(0.2) : Color.brandRed.opacity(0.2))
-                    .cornerRadius(4)
+                TraderStatusPill(
+                    rawStatus: status.trader.status,
+                    language: appState.locale.catalogLanguage
+                )
             }
 
             if let strategies = status.strategies, !strategies.isEmpty {
@@ -550,5 +566,30 @@ struct HomeView_Previews: PreviewProvider {
             .environmentObject(WebSocketManager.shared)
             .environment(AppState.shared)
             .environmentObject(AuthService.shared)
+    }
+}
+
+/// Trader status pill on the Home system-status card: the localized
+/// label from ``HomeView/traderStatusLabel(_:language:)`` on a green
+/// background while running and red otherwise.
+struct TraderStatusPill: View {
+    let rawStatus: String
+    let language: CatalogLanguage
+
+    var label: String {
+        return HomeView.traderStatusLabel(rawStatus, language: language)
+    }
+
+    var isRunning: Bool {
+        return rawStatus == "running"
+    }
+
+    var body: some View {
+        Text(verbatim: label)
+            .font(.caption)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(isRunning ? Color.brandGreen.opacity(0.2) : Color.brandRed.opacity(0.2))
+            .cornerRadius(4)
     }
 }

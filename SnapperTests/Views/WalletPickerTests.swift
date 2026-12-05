@@ -42,11 +42,11 @@ final class WalletPickerTests: XCTestCase {
         )
         XCTAssertEqual(
             WalletPickerViewModel.currentLabel(wallets: [live, paper], selected: "p-1"),
-            "default"
+            "default · Live"
         )
         XCTAssertEqual(
             WalletPickerViewModel.currentLabel(wallets: [live, paper], selected: "p-2"),
-            "default-paper (paper)"
+            "default-paper · Paper"
         )
         XCTAssertEqual(
             WalletPickerViewModel.currentLabel(wallets: [live, paper], selected: "missing"),
@@ -55,50 +55,34 @@ final class WalletPickerTests: XCTestCase {
         )
     }
 
-    func testWalletDisplayNamePaperSuffix() {
+    /// Every wallet renders as ``<label> · <Mode>`` so live and paper
+    /// wallets with the same label stay distinguishable, matching
+    /// Android.
+    func testWalletDisplayNameShowsLabelAndMode() {
         let live = makeWallet(publicId: "p-3", label: "firm", isPaper: false)
-        let paper = makeWallet(publicId: "p-4", label: "firm", isPaper: true)
+        let paper = makeWallet(publicId: "p-4", label: "paper", isPaper: true)
 
-        XCTAssertEqual(WalletPickerViewModel.walletDisplayName(live), "firm")
-        XCTAssertEqual(
-            WalletPickerViewModel.walletDisplayName(paper),
-            "firm (paper)",
-            "Paper wallets must surface the (paper) suffix to mirror backend (label, is_paper) disambiguation."
-        )
+        XCTAssertEqual(WalletPickerViewModel.walletDisplayName(live), "firm · Live")
+        XCTAssertEqual(WalletPickerViewModel.walletDisplayName(paper), "paper · Paper")
     }
 
-    /// Non-English paperLabel coverage — the `(paper)` suffix is
-    /// catalog-keyed (`wallet.picker.paperLabel`), so swapping
-    /// catalog language must swap the suffix. We exercise two
-    /// scripts (Polish Latin + Burmese, the latter being the
-    /// recent-addition locale most likely to regress).
-    func testWalletDisplayNameNonEnglishPaperSuffix() {
-        let paper = makeWallet(publicId: "p-5", label: "firm", isPaper: true)
+    /// The mode label comes from the ``wallet.mode`` catalog keys.
+    func testWalletModeLabelEnglish() {
+        XCTAssertEqual(WalletPickerViewModel.walletModeLabel(isPaper: true), "Paper")
+        XCTAssertEqual(WalletPickerViewModel.walletModeLabel(isPaper: false), "Live")
+    }
 
-        let plRendered = WalletPickerViewModel.walletDisplayName(paper, language: .pl)
-        XCTAssertTrue(
-            plRendered.hasPrefix("firm "),
-            "User-controlled label must lead the rendered string in every locale; got \(plRendered)"
-        )
-        XCTAssertNotEqual(
-            plRendered,
-            "firm (paper)",
-            "Polish paperLabel must NOT fall back to the English suffix; the catalog value is `%@ (demo)`."
-        )
-        XCTAssertTrue(
-            plRendered.contains("(demo)"),
-            "Polish paperLabel must render the native `(demo)` suffix; got \(plRendered)"
-        )
+    /// Non-English coverage — the mode is catalog-keyed, so switching
+    /// the catalog language switches the mode while the user-controlled
+    /// label leads the string unchanged. Polish (Latin script) and
+    /// Burmese (the recent-addition locale most likely to regress).
+    func testWalletDisplayNameNonEnglishMode() {
+        let live = makeWallet(publicId: "p-5", label: "firm", isPaper: false)
+        let paper = makeWallet(publicId: "p-6", label: "firm", isPaper: true)
 
-        let myRendered = WalletPickerViewModel.walletDisplayName(paper, language: .my)
-        XCTAssertTrue(
-            myRendered.hasPrefix("firm "),
-            "User-controlled label must lead the rendered string in every locale; got \(myRendered)"
-        )
-        XCTAssertTrue(
-            myRendered.contains("စမ်းသပ်"),
-            "Burmese paperLabel must render the native `(စမ်းသပ်)` suffix; got \(myRendered)"
-        )
+        XCTAssertEqual(WalletPickerViewModel.walletDisplayName(paper, language: .pl), "firm · Demo")
+        XCTAssertEqual(WalletPickerViewModel.walletDisplayName(live, language: .pl), "firm · Rzeczywisty")
+        XCTAssertEqual(WalletPickerViewModel.walletDisplayName(paper, language: .my), "firm · စမ်းသပ်")
     }
 
     /// Surface-load-errors branch (PR #2): when the wallet fetch

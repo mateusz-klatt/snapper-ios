@@ -240,4 +240,40 @@ final class HomeViewTests: XCTestCase {
             "Home filteredOrders delegates to OrdersViewModel.filterRecent which sorts createdAt-descending; wallet-b drops, walletA rows surface newest-first."
         )
     }
+
+    /// Every ``ProcessStatusStatus`` value maps to catalog copy;
+    /// ``not_running`` reads "Stopped", matching Android.
+    func testTraderStatusLabelMapsEveryStatusValue() {
+        let expected: [ProcessStatusStatus: String] = [
+            .running: "Running",
+            .notRunning: "Stopped",
+            .stopped: "Stopped",
+            .completed: "Completed",
+            .error: "Error",
+        ]
+        for (status, label) in expected {
+            XCTAssertEqual(
+                HomeView.traderStatusLabel(status.rawValue, language: .en),
+                label,
+                "\(status.rawValue) must map to \(label)"
+            )
+        }
+    }
+
+    /// The raw enum must never reach the screen for a known value.
+    func testTraderStatusLabelNeverShowsRawNotRunning() {
+        XCTAssertNotEqual(HomeView.traderStatusLabel("not_running", language: .en), "not_running")
+    }
+
+    /// A status the catalog does not know falls back to the raw value,
+    /// as Android does, instead of rendering blank.
+    func testTraderStatusLabelFallsBackToRawValueForUnknownStatus() {
+        XCTAssertEqual(HomeView.traderStatusLabel("paused", language: .en), "paused")
+    }
+
+    /// Non-English catalogs resolve their own copy.
+    func testTraderStatusLabelIsLocalized() {
+        XCTAssertEqual(HomeView.traderStatusLabel("not_running", language: .pl), "Zatrzymany")
+        XCTAssertEqual(HomeView.traderStatusLabel("running", language: .de), "Läuft")
+    }
 }

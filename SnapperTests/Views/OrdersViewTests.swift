@@ -375,4 +375,82 @@ final class OrdersViewTests: XCTestCase {
             )
         )
     }
+
+    /// Settled load with no rows in the active segment: the empty
+    /// state replaces the blank list.
+    func testShouldShowEmptyStateWhenSettledAndEmpty() {
+        XCTAssertTrue(
+            OrdersViewModel.shouldShowEmptyState(
+                isLoading: false,
+                errorMessage: nil,
+                activeSegmentIsEmpty: true
+            )
+        )
+    }
+
+    func testShouldNotShowEmptyStateWhenSegmentHasRows() {
+        XCTAssertFalse(
+            OrdersViewModel.shouldShowEmptyState(
+                isLoading: false,
+                errorMessage: nil,
+                activeSegmentIsEmpty: false
+            )
+        )
+    }
+
+    /// The "Loading…" placeholder owns the space while a load runs.
+    func testShouldNotShowEmptyStateWhileLoading() {
+        XCTAssertFalse(
+            OrdersViewModel.shouldShowEmptyState(
+                isLoading: true,
+                errorMessage: nil,
+                activeSegmentIsEmpty: true
+            )
+        )
+    }
+
+    /// A failed load shows the error banner, not "No open orders".
+    func testShouldNotShowEmptyStateWhenLoadFailed() {
+        XCTAssertFalse(
+            OrdersViewModel.shouldShowEmptyState(
+                isLoading: false,
+                errorMessage: "Network down",
+                activeSegmentIsEmpty: true
+            )
+        )
+    }
+
+    /// An empty error string does not raise the banner, so the empty
+    /// state still shows.
+    func testShouldShowEmptyStateWhenErrorMessageIsEmpty() {
+        XCTAssertTrue(
+            OrdersViewModel.shouldShowEmptyState(
+                isLoading: false,
+                errorMessage: "",
+                activeSegmentIsEmpty: true
+            )
+        )
+    }
+
+    /// Every segment's empty-state keys resolve to English catalog copy.
+    func testEmptyStateKeysResolveForEverySegment() {
+        let expected: [OrdersSegment: (String, String)] = [
+            .open: ("No open orders", "Your open orders will appear here."),
+            .recent: ("No recent orders", "Your recent orders will appear here."),
+            .fills: ("No fills", "Your order fills will appear here."),
+        ]
+        for segment in OrdersSegment.allCases {
+            XCTAssertEqual(LocaleStrings.localized(segment.emptyTitleKey, in: .en), expected[segment]?.0)
+            XCTAssertEqual(LocaleStrings.localized(segment.emptyMessageKey, in: .en), expected[segment]?.1)
+            XCTAssertFalse(segment.emptySystemImage.isEmpty)
+        }
+    }
+
+    /// Polish copy comes from the catalog, not the English fallback.
+    func testOpenEmptyStateTitleIsLocalized() {
+        XCTAssertEqual(
+            LocaleStrings.localized(OrdersSegment.open.emptyTitleKey, in: .pl),
+            "Brak otwartych zleceń"
+        )
+    }
 }
