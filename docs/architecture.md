@@ -39,6 +39,7 @@ This document captures the design decisions a reader would otherwise need to rev
 - Cookie-based (`URLSession.shared` cookie jar). Login `POST /api/auth/login` sends username/password inside the typed request envelope; the backend sets `access_token`, `refresh_token`, and `csrf_token` cookies.
 - Refresh: `POST /api/auth/refresh` returns a new `ws_token` (used by `WebSocketManager`) plus rotated auth cookies. Concurrent refresh callers share one in-flight task.
 - Logout: `POST /api/auth/logout` invalidates the session server-side; client-side state is cleared regardless.
+- Same-origin only: every REST call, auth and API alike, goes through `URLSession.sameOriginData(for:)`. A redirect to another scheme, host or port is not followed, and a response whose final URL has another origin is rejected before its body or cookies are used. Same-origin redirects still work.
 - `WebSocketManager.wsToken` is a separate token from auth — used only in `authenticate` / `reauth` WebSocket frames. It rotates independently of the session cookie.
 
 ## App lifecycle

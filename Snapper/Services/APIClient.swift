@@ -126,7 +126,7 @@ final class APIClient: Sendable, APIClientProtocol {
             request.httpBody = try encoder.encode(body)
         }
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.sameOriginData(for: request)
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.invalidResponse

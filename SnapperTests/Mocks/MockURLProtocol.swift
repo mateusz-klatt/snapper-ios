@@ -28,7 +28,8 @@ class MockURLProtocol: URLProtocol {
         }
 
         do {
-            let (response, data) = try handler(request)
+            let (stubResponse, data) = try handler(request)
+            let response = Self.answeringAtRequestURL(stubResponse, request: request)
 
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
 
@@ -41,6 +42,29 @@ class MockURLProtocol: URLProtocol {
             /// Forward the error to the URL loading system.
             client?.urlProtocol(self, didFailWithError: error)
         }
+    }
+
+    /// A real server answers at the URL it was asked for. The shared
+    /// ``jsonResponse(statusCode:json:)`` helpers do not see the request
+    /// and stamp the ``stubURL`` placeholder, so it is replaced with the
+    /// request URL here; the app rejects a response whose final origin
+    /// differs from the requested one. A response built with any other
+    /// URL is delivered unchanged.
+    private static func answeringAtRequestURL(
+        _ response: HTTPURLResponse,
+        request: URLRequest
+    ) -> HTTPURLResponse {
+        guard response.url?.absoluteString == stubURL,
+              let requestURL = request.url,
+              let rebuilt = HTTPURLResponse(
+                url: requestURL,
+                statusCode: response.statusCode,
+                httpVersion: nil,
+                headerFields: response.allHeaderFields as? [String: String]
+              ) else {
+            return response
+        }
+        return rebuilt
     }
 
     /// No-op: cancellation is not needed for mock responses.

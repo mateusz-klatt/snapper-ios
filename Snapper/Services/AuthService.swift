@@ -105,7 +105,7 @@ class AuthService: ObservableObject {
         }
 
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await session.sameOriginData(for: request)
 
             guard let httpResponse = response as? HTTPURLResponse else {
                 self.error = .invalidResponse
@@ -249,7 +249,7 @@ class AuthService: ObservableObject {
         }
 
         do {
-            _ = try await session.data(for: request)
+            _ = try await session.sameOriginData(for: request)
         } catch {
             /// Network-level logout failure is non-fatal: local session is
             /// still cleared in `logout()`, but server-side blacklist may
@@ -605,7 +605,7 @@ class AuthService: ObservableObject {
         }
 
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await session.sameOriginData(for: request)
 
             guard let httpResponse = response as? HTTPURLResponse else {
                 return .unavailable
