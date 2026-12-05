@@ -64,14 +64,19 @@ final class WalletPickerViewModel {
     /// selection is cached, and stamps `loadError` on failure. The
     /// success path also clears any prior `loadError` so the menu
     /// recovers cleanly.
+    ///
+    /// A response requested before an eviction or a session change is
+    /// never committed. The list is fetched again once after an eviction
+    /// in the same session. If no current list can be obtained,
+    /// `loadError` is set so an empty picker offers Retry instead of a
+    /// dead-end "Wallets unavailable" label.
     func loadWallets() async {
         isLoading = true
         defer { isLoading = false }
-        let versionAtStart = appState.walletListVersion
         do {
-            let wallets = try await api.fetchWallets()
-            guard appState.walletListVersion == versionAtStart else {
+            guard let wallets = try await appState.fetchCurrentWalletList(using: api) else {
                 logger.info("Discarding a wallet list that was requested before an eviction or a session change")
+                loadError = .invalidResponse
                 return
             }
             appState.availableWallets = wallets
@@ -104,11 +109,14 @@ final class WalletPickerViewModel {
     /// When scoping fails, the selection is rolled back to the
     /// pre-load value if that value is still visible, and cleared
     /// otherwise. The rollback is skipped in three cases: the session
-    /// was torn down, the wallet list version changed, or the selection
-    /// changed while the refresh was in flight. In each case the
-    /// failure says nothing about the selected wallet. For example, a
+    /// was torn down, the session changed (login or logout), or the
+    /// selection changed while the refresh was in flight. In each case
+    /// the failure says nothing about the selected wallet. For example, a
     /// 401 logout empties the wallet list, and a rollback would then
-    /// delete a valid saved preference.
+    /// delete a valid saved preference. An eviction of some other wallet
+    /// does not skip the rollback: the attempt still owns the selection,
+    /// and the backend was not scoped to it. An eviction of the selected
+    /// wallet clears the selection, which the selection check covers.
     func loadAndScope(using scoper: WalletScopeSelecting) async {
         let previousPublicId = appState.selectedWalletPublicId
         await loadWallets()
@@ -116,12 +124,12 @@ final class WalletPickerViewModel {
               appState.availableWallets.contains(where: { $0.publicId == publicId }) else {
             return
         }
-        let versionBeforeScope = appState.walletListVersion
+        let sessionBeforeScope = appState.walletSessionVersion
         if await scoper.selectActiveWallet(publicId) {
             return
         }
         guard scoper.hasActiveWalletSession,
-              appState.walletListVersion == versionBeforeScope,
+              appState.walletSessionVersion == sessionBeforeScope,
               appState.selectedWalletPublicId == publicId else {
             return
         }

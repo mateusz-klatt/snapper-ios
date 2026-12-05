@@ -54,6 +54,7 @@ private final class CallCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var value = 0
     func next() -> Int { lock.withLock { value += 1; return value } }
+    var count: Int { lock.withLock { value } }
 }
 
 @MainActor
@@ -238,10 +239,46 @@ final class PnlTimelineViewModelTests: XCTestCase {
         XCTAssertNil(viewModel.loadError)
     }
 
-    /// A wallet list fetched to resolve the mode is not written to the
-    /// shared cache when an eviction happened during the fetch. Otherwise
-    /// the stale list would put the evicted wallet back.
-    func testLoadSkipsWalletCommitWhenEvictionHappensDuringFetch() async {
+    /// An eviction during the mode lookup drops the stale wallet list,
+    /// which would otherwise put the evicted wallet back. The VM fetches
+    /// the current list and commits it before the series request, so a
+    /// successful series load renders instead of leaving the spinner up.
+    func testLoadRefetchesWalletsWhenEvictionHappensDuringModeLookup() async {
+        let recorder = ArgsRecorder()
+        let series = makeSeries(points: [makePoint()])
+        mockAPI.fetchPnlSeriesHandler = { wallet, mode, granularity, from, to, ccy in
+            recorder.record(PnlFetchArgs(
+                walletPublicId: wallet, mode: mode, granularity: granularity,
+                from: from, to: to, valuationCcy: ccy
+            ))
+            return series
+        }
+        let wallet = makeWallet(isPaper: true)
+        let evicted = makeWallet(publicId: "wallet-evicted")
+        let appState = makeAppState()
+        appState.selectedWalletPublicId = "wallet-1"
+        let calls = CallCounter()
+        mockAPI.fetchWalletsHandler = {
+            if calls.next() == 1 {
+                await MainActor.run { appState.evictWallet("wallet-evicted") }
+                return [wallet, evicted]
+            }
+            return [wallet]
+        }
+        let viewModel = PnlTimelineViewModel(api: mockAPI, appState: appState)
+        await viewModel.load()
+        XCTAssertEqual(calls.count, 2, "The stale list is followed by exactly one refetch")
+        XCTAssertEqual(appState.availableWallets.map(\.publicId), ["wallet-1"])
+        XCTAssertEqual(recorder.last?.mode, "paper")
+        XCTAssertNotNil(viewModel.freshData)
+        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertNil(viewModel.loadError)
+    }
+
+    /// When the refetched list is stale as well, the load ends in the
+    /// retryable error state without sending a series request whose
+    /// result could never be shown.
+    func testLoadSurfacesRetryWhenWalletListStaysStale() async {
         let recorder = ArgsRecorder()
         let series = makeSeries(points: [makePoint()])
         mockAPI.fetchPnlSeriesHandler = { wallet, mode, granularity, from, to, ccy in
@@ -261,8 +298,14 @@ final class PnlTimelineViewModelTests: XCTestCase {
         let viewModel = PnlTimelineViewModel(api: mockAPI, appState: appState)
         await viewModel.load()
         XCTAssertTrue(appState.availableWallets.isEmpty)
-        XCTAssertEqual(recorder.last?.mode, "paper")
-        XCTAssertNil(viewModel.loadError)
+        XCTAssertEqual(recorder.count, 0)
+        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertNotNil(viewModel.currentError)
+        XCTAssertTrue(PnlTimelineViewModel.shouldShowLoadError(
+            hasData: viewModel.freshData != nil,
+            loadError: viewModel.currentError,
+            isLoading: viewModel.isLoading
+        ))
     }
 
     func testFetchArgumentsPinInclusiveBoundsAndReanchor() async throws {

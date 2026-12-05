@@ -79,18 +79,22 @@ final class WalletPickerScopeFlowTests: XCTestCase {
 
     /// The picker's list fetch starts before a refresh 404 evicts the
     /// selected wallet, and its response arrives after the hintless retry.
-    /// That stale response must not restore the evicted wallet, and the
-    /// rejected hint must not be sent again.
+    /// The eviction empties the cache. That stale response must not
+    /// restore the evicted wallet, and the rejected hint must not be sent
+    /// again. The picker must not end on an empty list without Retry:
+    /// it fetches the current list and scopes to the surviving wallet.
     func testLateListResponseCannotRestoreEvictedWallet() async throws {
         let evicted = Self.wallet("w-evicted")
         let survivor = Self.wallet("w-survivor")
-        appState.availableWallets = [evicted, survivor]
+        appState.availableWallets = [evicted]
         appState.selectedWalletPublicId = "w-evicted"
         let viewModel = WalletPickerViewModel(api: mockAPI, appState: appState)
         let gate = FetchGate()
+        let fetches = RecordedRequests()
         mockAPI.fetchWalletsHandler = {
             await gate.enterAndWait()
-            return [evicted, survivor]
+            let index = fetches.append(URLRequest(url: URL(string: "https://example.invalid/wallets")!))
+            return index == 1 ? [evicted, survivor] : [survivor]
         }
         let requests = RecordedRequests()
         MockURLProtocol.requestHandler = { request in
@@ -98,7 +102,8 @@ final class WalletPickerScopeFlowTests: XCTestCase {
             if index == 1 {
                 return MockURLProtocol.errorResponse(statusCode: 404, message: "wallet not found")
             }
-            return try Self.refreshResponse(for: request, activeWalletPublicId: nil)
+            let scoped: String? = index == 2 ? nil : "w-survivor"
+            return try Self.refreshResponse(for: request, activeWalletPublicId: scoped)
         }
 
         let service = authService!
@@ -108,16 +113,18 @@ final class WalletPickerScopeFlowTests: XCTestCase {
         await gate.waitUntilEntered()
         let selected = await authService.selectActiveWallet("w-evicted")
         XCTAssertFalse(selected)
-        XCTAssertEqual(appState.availableWallets.map(\.publicId), ["w-survivor"])
+        XCTAssertTrue(appState.availableWallets.isEmpty, "The eviction empties the cache")
 
         gate.release()
         await pickerTask.value
 
+        XCTAssertEqual(fetches.count, 2, "The stale list is dropped and the current list is fetched once more")
         XCTAssertEqual(appState.availableWallets.map(\.publicId), ["w-survivor"])
-        XCTAssertNil(appState.selectedWalletPublicId)
-        XCTAssertNil(userDefaults.string(forKey: "selected_wallet_public_id"))
-        XCTAssertEqual(requests.count, 2, "Only the rejected hinted attempt and its hintless retry may be sent")
-        XCTAssertEqual(requests.hints(), ["w-evicted"])
+        XCTAssertEqual(appState.selectedWalletPublicId, "w-survivor")
+        XCTAssertEqual(userDefaults.string(forKey: "selected_wallet_public_id"), "w-survivor")
+        XCTAssertNil(viewModel.loadError)
+        XCTAssertEqual(requests.hints(), ["w-evicted", "w-survivor"], "The rejected hint is never sent again")
+        XCTAssertEqual(authService.currentUser?.activeWalletPublicId, "w-survivor")
         XCTAssertTrue(authService.isAuthenticated)
     }
 

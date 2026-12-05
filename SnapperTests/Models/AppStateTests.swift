@@ -70,6 +70,7 @@ final class AppStateTests: XCTestCase {
         state.availableWallets = [makeWallet("wallet-a"), makeWallet("wallet-b")]
         state.selectedWalletPublicId = "wallet-a"
         let versionBefore = state.walletListVersion
+        let sessionBefore = state.walletSessionVersion
 
         state.evictWallet("wallet-a")
 
@@ -77,6 +78,7 @@ final class AppStateTests: XCTestCase {
         XCTAssertNil(state.selectedWalletPublicId)
         XCTAssertNil(defaults.string(forKey: Self.walletKey))
         XCTAssertNotEqual(state.walletListVersion, versionBefore)
+        XCTAssertEqual(state.walletSessionVersion, sessionBefore, "An eviction is not a session change")
     }
 
     func testEvictWalletKeepsUnrelatedSelection() {
@@ -98,6 +100,7 @@ final class AppStateTests: XCTestCase {
         state.availableWallets = [makeWallet("wallet-a")]
         state.selectedWalletPublicId = "wallet-a"
         let versionBefore = state.walletListVersion
+        let sessionBefore = state.walletSessionVersion
 
         state.resetWalletsForSessionChange()
 
@@ -105,6 +108,7 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(state.selectedWalletPublicId, "wallet-a")
         XCTAssertEqual(defaults.string(forKey: Self.walletKey), "wallet-a")
         XCTAssertNotEqual(state.walletListVersion, versionBefore)
+        XCTAssertNotEqual(state.walletSessionVersion, sessionBefore)
     }
 
     private func makeWallet(_ publicId: String) -> WalletInfo {

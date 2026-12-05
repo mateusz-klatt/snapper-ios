@@ -338,17 +338,22 @@ final class WalletPickerViewModelTests: XCTestCase {
         let appState = self.appState!
         appState.selectedWalletPublicId = "p-saved"
         let wallets = [makeWallet(publicId: "p-saved")]
+        let calls = PickerCallCounter()
         mockAPI.fetchWalletsHandler = {
+            _ = calls.next()
             await MainActor.run { appState.resetWalletsForSessionChange() }
             return wallets
         }
         let scoper = FakeWalletScoper()
+        let viewModel = makeViewModel()
 
-        await makeViewModel().loadAndScope(using: scoper)
+        await viewModel.loadAndScope(using: scoper)
 
         XCTAssertTrue(appState.availableWallets.isEmpty)
         XCTAssertEqual(appState.selectedWalletPublicId, "p-saved")
         XCTAssertTrue(scoper.requestedWalletIds.isEmpty)
+        XCTAssertNotNil(viewModel.loadError)
+        XCTAssertEqual(calls.value, 1, "A session change must not trigger a refetch")
     }
 
     /// Without any eviction or session change, a scope failure still
@@ -413,9 +418,11 @@ final class WalletPickerViewModelTests: XCTestCase {
         XCTAssertEqual(appState.selectedWalletPublicId, "p-picked")
     }
 
-    /// An eviction during the awaited refresh changes the list
-    /// version, so the rollback is skipped.
-    func testScopeFailureAfterWalletListVersionChangedSkipsRollback() async {
+    /// An eviction of some other wallet during the awaited refresh
+    /// says nothing about the attempted wallet. The attempt still owns
+    /// the selection, so the failed fallback is rolled back instead of
+    /// being persisted while the backend has a different scope.
+    func testScopeFailureAfterUnrelatedEvictionStillRollsBack() async {
         let wallets = [makeWallet(publicId: "p-first"), makeWallet(publicId: "p-other")]
         mockAPI.fetchWalletsHandler = { wallets }
         let appState = self.appState!
@@ -425,8 +432,86 @@ final class WalletPickerViewModelTests: XCTestCase {
 
         await makeViewModel().loadAndScope(using: scoper)
 
+        XCTAssertEqual(scoper.requestedWalletIds, ["p-first"])
+        XCTAssertNil(appState.selectedWalletPublicId)
+        XCTAssertNil(userDefaults.string(forKey: "selected_wallet_public_id"))
+    }
+
+    /// A session change (for example a new login) while the refresh is
+    /// awaited still skips the rollback, even though the scoper reports
+    /// an active session again.
+    func testScopeFailureAfterSessionChangeSkipsRollback() async {
+        let wallets = [makeWallet(publicId: "p-first")]
+        mockAPI.fetchWalletsHandler = { wallets }
+        let appState = self.appState!
+        let scoper = FakeWalletScoper()
+        scoper.result = false
+        scoper.onSelect = { _ in appState.resetWalletsForSessionChange() }
+
+        await makeViewModel().loadAndScope(using: scoper)
+
         XCTAssertEqual(appState.selectedWalletPublicId, "p-first")
     }
+
+    /// An eviction empties the cache while the picker fetch is in
+    /// flight. The stale response is dropped, and the picker fetches the
+    /// list again instead of ending on "Wallets unavailable" with no
+    /// Retry.
+    func testLoadRefetchesWhenEvictionEmptiesCacheDuringFetch() async {
+        let appState = self.appState!
+        let evicted = makeWallet(publicId: "p-evicted")
+        let survivor = makeWallet(publicId: "p-survivor")
+        appState.availableWallets = [evicted]
+        appState.selectedWalletPublicId = "p-evicted"
+        let calls = PickerCallCounter()
+        mockAPI.fetchWalletsHandler = {
+            if calls.next() == 1 {
+                await MainActor.run { appState.evictWallet("p-evicted") }
+                return [evicted, survivor]
+            }
+            return [survivor]
+        }
+        let viewModel = makeViewModel()
+        let scoper = FakeWalletScoper()
+
+        await viewModel.loadAndScope(using: scoper)
+
+        XCTAssertEqual(calls.value, 2)
+        XCTAssertEqual(appState.availableWallets.map(\.publicId), ["p-survivor"])
+        XCTAssertEqual(appState.selectedWalletPublicId, "p-survivor")
+        XCTAssertEqual(scoper.requestedWalletIds, ["p-survivor"])
+        XCTAssertNil(viewModel.loadError)
+        XCTAssertFalse(viewModel.isLoading)
+    }
+
+    /// When the refetch is stale as well, the empty picker ends in the
+    /// load-error state, which offers Retry.
+    func testLoadSurfacesRetryWhenListStaysStale() async {
+        let appState = self.appState!
+        let evicted = makeWallet(publicId: "p-evicted")
+        appState.availableWallets = [evicted]
+        appState.selectedWalletPublicId = "p-evicted"
+        mockAPI.fetchWalletsHandler = {
+            await MainActor.run { appState.evictWallet("p-evicted") }
+            return [evicted]
+        }
+        let viewModel = makeViewModel()
+
+        await viewModel.loadAndScope(using: FakeWalletScoper())
+
+        XCTAssertTrue(appState.availableWallets.isEmpty)
+        XCTAssertTrue(viewModel.shouldShowLoadError)
+        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertEqual(viewModel.currentLabel, "Wallets unavailable")
+    }
+}
+
+/// Counts stubbed wallet fetches from inside the `@Sendable` handler.
+private final class PickerCallCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func next() -> Int { lock.withLock { count += 1; return count } }
+    var value: Int { lock.withLock { count } }
 }
 
 /// Records the wallet ids the picker asks the backend to scope to.

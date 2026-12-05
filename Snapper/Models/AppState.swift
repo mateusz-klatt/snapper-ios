@@ -60,6 +60,13 @@ final class AppState {
     @ObservationIgnored
     private(set) var walletListVersion: UInt64 = 0
 
+    /// Version of the signed-in session as the wallet code sees it. Only
+    /// a session change (login or logout) increments it; an eviction
+    /// does not. Code that must tell an unrelated eviction apart from a
+    /// teardown compares this value instead of ``walletListVersion``.
+    @ObservationIgnored
+    private(set) var walletSessionVersion: UInt64 = 0
+
     /// Remove a wallet the backend reported as not visible and clear
     /// the selection if it points at that wallet. This invalidates
     /// every wallet load that is still in flight.
@@ -77,7 +84,30 @@ final class AppState {
     /// revalidates it against the new visible list.
     func resetWalletsForSessionChange() {
         walletListVersion &+= 1
+        walletSessionVersion &+= 1
         availableWallets = []
+    }
+
+    /// Fetch the wallet list and return it only if no eviction or session
+    /// change happened while the request was in flight. After an eviction
+    /// in the same session the list is fetched once more, because the
+    /// discarded response may have been the only source of the wallets
+    /// that are still visible. Returns `nil` when the session changed or
+    /// the second response is stale as well, so the caller can surface a
+    /// retryable state instead of committing an old list.
+    func fetchCurrentWalletList(using api: APIClientProtocol) async throws -> [WalletInfo]? {
+        let sessionAtStart = walletSessionVersion
+        for _ in 0..<2 {
+            let versionAtStart = walletListVersion
+            let wallets = try await api.fetchWallets()
+            if walletListVersion == versionAtStart {
+                return wallets
+            }
+            if walletSessionVersion != sessionAtStart {
+                return nil
+            }
+        }
+        return nil
     }
 
     var apiClient: APIClientProtocol { apiClientProvider() }
