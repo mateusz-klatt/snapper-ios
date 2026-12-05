@@ -150,9 +150,28 @@ struct RootView: View {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
+    /// Which top-level screen ``RootView`` shows.
+    enum Route: Equatable {
+        case main
+        case restoring
+        case login
+
+        /// An authenticated session always wins, so a restore that
+        /// succeeds after the placeholder deadline still lands on the
+        /// signed-in screens; otherwise the placeholder shows only
+        /// until the restore gate has finished.
+        static func resolve(isAuthenticated: Bool, restoreFinished: Bool) -> Route {
+            if isAuthenticated {
+                return .main
+            }
+            return restoreFinished ? .login : .restoring
+        }
+    }
+
     var body: some View {
         Group {
-            if authService.isAuthenticated {
+            switch Route.resolve(isAuthenticated: authService.isAuthenticated, restoreFinished: sessionRestoreFinished) {
+            case .main:
                 /// Force re-mount of the authenticated tab tree on
                 /// locale change. ``.environment(\.locale, ...)`` +
                 /// ``\.layoutDirection`` alone are not enough:
@@ -176,14 +195,14 @@ struct RootView: View {
                 /// user's in-progress username/password ``@State``.
                 MainTabView()
                     .id(appState.locale)
-            } else if !sessionRestoreFinished {
+            case .restoring:
                 ZStack {
                     Color.bgBase
                         .ignoresSafeArea()
                     ProgressView()
                 }
                 .accessibilityIdentifier("session.restoring")
-            } else {
+            case .login:
                 LoginView()
             }
         }

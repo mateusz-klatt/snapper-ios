@@ -324,6 +324,15 @@ class WebSocketManager: ObservableObject {
 
         case "auth_failed":
             let reason = json["reason"] as? String ?? "unknown"
+            /// The server gives up on a handshake that did not send
+            /// ``authenticate`` within its window. That says nothing about
+            /// the session (the token fetch may still be pending on a slow
+            /// network), so reconnect instead of logging out.
+            if reason == Self.handshakeTimeoutReason {
+                logger.warning("WebSocket handshake timed out on the server — reconnecting")
+                reconnectAfterTransientFailure()
+                return
+            }
             logger.error("WebSocket auth rejected by server: \(reason)")
             /// Server rejection is also terminal — route through the same
             /// logout flow as client-side refresh failure so the UI
@@ -546,9 +555,17 @@ class WebSocketManager: ObservableObject {
         }
     }
 
+    /// ``auth_failed`` reason the backend sends when the handshake
+    /// window closed before ``authenticate`` arrived.
+    private static let handshakeTimeoutReason = "timeout"
+
     private func performAuthentication() async {
+        let socket = webSocketTask
         let fetch = await authService.fetchWsToken(forHandshake: true)
-        guard isLiveSession else { return }
+        /// The socket that asked for this token may have been replaced
+        /// (for example after a server handshake timeout) while the
+        /// fetch was pending; its result must not touch the new one.
+        guard isLiveSession, let socket, webSocketTask === socket else { return }
         guard let token = await tokenOrFailure(fetch, context: "WebSocket auth") else { return }
         sendEnvelope(["type": "authenticate", "ws_token": token], counter: .control)
     }
@@ -575,12 +592,19 @@ class WebSocketManager: ObservableObject {
             return nil
         case .unavailable:
             logger.warning("ws_token temporarily unavailable for \(context, privacy: .public) — reconnecting")
-            let task = webSocketTask
-            webSocketTask = nil
-            task?.cancel(with: .goingAway, reason: nil)
-            handleDisconnection()
+            reconnectAfterTransientFailure()
             return nil
         }
+    }
+
+    /// Drop the current socket and reconnect with backoff, keeping the
+    /// session. Nilling ``webSocketTask`` first makes the cancelled
+    /// socket's pending ``receive()`` error a no-op.
+    private func reconnectAfterTransientFailure() {
+        let task = webSocketTask
+        webSocketTask = nil
+        task?.cancel(with: .goingAway, reason: nil)
+        handleDisconnection()
     }
 
     /// Terminal auth-failure path. Stops reconnect loop, cancels the

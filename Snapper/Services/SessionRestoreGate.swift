@@ -28,12 +28,15 @@ enum SessionRestoreGate {
             race.install(continuation)
             let timer = Task {
                 await sleep(deadline)
+                guard !Task.isCancelled else { return }
                 race.finish(nil)
             }
             Task {
                 let result = await restore.value
-                timer.cancel()
+                /// Publish first: cancelling the timer wakes its sleep,
+                /// and an early success must never lose to that wake-up.
                 race.finish(result)
+                timer.cancel()
             }
         }
     }

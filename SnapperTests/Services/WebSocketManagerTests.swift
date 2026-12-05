@@ -886,6 +886,68 @@ final class WebSocketManagerTests: XCTestCase {
         XCTAssertEqual(manager.connectionState, .connecting)
     }
 
+    /// Partial finding 2: the server closes a handshake whose token fetch
+    /// is still pending with `auth_failed(timeout)`. That is retryable:
+    /// the manager reconnects, keeps the session, and the late fetch
+    /// result is dropped instead of being sent on a replaced socket.
+    func testHandshakeTimeoutWhileFetchPendingReconnectsWithoutLogout() async {
+        let fakeAuth = FakeAuthService()
+        fakeAuth.heldFetches.arm()
+        let task1 = FakeWebSocketTask()
+        let task2 = FakeWebSocketTask()
+        var pendingReconnect: DispatchWorkItem?
+        let manager = WebSocketManager(
+            authService: fakeAuth,
+            taskFactory: FakeWebSocketTaskFactory(tasks: [task1, task2]),
+            sleeper: FakeSleeper(),
+            reconnectScheduler: { _, workItem in pendingReconnect = workItem }
+        )
+        manager.connect()
+        manager.handleRawMessage(frame(["type": "auth_required"]))
+        await waitUntil { fakeAuth.heldFetches.pendingCount == 1 }
+        XCTAssertEqual(fakeAuth.heldFetches.pendingCount, 1, "the token fetch must still be pending")
+
+        manager.handleRawMessage(frame(["type": "auth_failed", "reason": "timeout"]))
+
+        XCTAssertEqual(manager.connectionState, .disconnected)
+        XCTAssertEqual(task1.cancelCount, 1)
+        XCTAssertNotNil(pendingReconnect, "a handshake timeout must schedule a reconnect")
+
+        fakeAuth.heldFetches.release(with: .token("late-token"))
+        await drainSendTasks()
+        await drainSendTasks()
+
+        let logoutCalls = await fakeAuth.logoutCalls
+        XCTAssertEqual(logoutCalls, 0, "a server handshake timeout must not log out")
+        let authenticateFrames = task1.sentMessagesSnapshot().compactMap(decodeFrame).filter {
+            $0["type"] as? String == "authenticate"
+        }
+        XCTAssertTrue(authenticateFrames.isEmpty, "the late token must not be sent on the dropped socket")
+        XCTAssertEqual(manager.connectionState, .disconnected)
+
+        pendingReconnect?.perform()
+        await drainSendTasks()
+        XCTAssertEqual(task2.resumeCount, 1)
+    }
+
+    /// Any other server rejection stays terminal.
+    func testServerAuthFailedNonTimeoutReasonStillLogsOut() async {
+        let fakeAuth = FakeAuthService(nextToken: "t")
+        let manager = WebSocketManager(
+            authService: fakeAuth,
+            taskFactory: FakeWebSocketTaskFactory(task: FakeWebSocketTask()),
+            sleeper: FakeSleeper()
+        )
+        manager.connect()
+
+        manager.handleRawMessage(frame(["type": "auth_failed", "reason": "replay"]))
+        await drainSendTasks()
+        await drainSendTasks()
+
+        let logoutCalls = await fakeAuth.logoutCalls
+        XCTAssertEqual(logoutCalls, 1)
+    }
+
     /// A transient failure during reauth keeps the session as well.
     func testReauthTransientTokenFailureDoesNotLogOut() async {
         let fakeAuth = FakeAuthService()

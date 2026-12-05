@@ -35,6 +35,7 @@ final class AuthServiceSessionRestoreTests: XCTestCase {
         let state = appState!
         authService = AuthService(session: session, appStateProvider: { state })
         recorder = RestoreRequestRecorder()
+        cookieStorage.setCookie(Self.makeRefreshCookie("persisted-cookie"))
     }
 
     override func tearDown() {
@@ -228,6 +229,204 @@ final class AuthServiceSessionRestoreTests: XCTestCase {
         XCTAssertNil(refreshCookieValue(), "A logged-out session must stay logged out across the late response.")
     }
 
+    /// Blocker A: a logout whose request fails offline still deletes
+    /// the local auth cookies, so the next launch sends no refresh and
+    /// stays signed out.
+    func testOfflineLogoutStaysSignedOutAfterRelaunch() async {
+        let recorder = recorder!
+        MockURLProtocol.requestHandler = { request in
+            recorder.record(request)
+            throw MockURLProtocol.networkError()
+        }
+        authService.currentUser = Self.signedInUser()
+        authService.isAuthenticated = true
+
+        await authService.logout()
+
+        XCTAssertNil(refreshCookieValue(), "logout must clear the refresh cookie even when the request failed")
+        XCTAssertTrue(
+            cookieStorage.cookies?.isEmpty ?? true,
+            "every cookie for the backend host (refresh, access, csrf) must be gone"
+        )
+
+        let state = appState!
+        let relaunched = AuthService(session: currentSession(), appStateProvider: { state })
+        let requestsBeforeRelaunch = recorder.count
+        let restored = await relaunched.restoreSession()
+
+        XCTAssertFalse(restored)
+        XCTAssertFalse(relaunched.isAuthenticated)
+        XCTAssertEqual(recorder.count, requestsBeforeRelaunch, "the relaunch must not send a refresh")
+    }
+
+    /// Cookies of other hosts survive a logout.
+    func testLogoutKeepsCookiesOfOtherHosts() async {
+        MockURLProtocol.requestHandler = { _ in throw MockURLProtocol.networkError() }
+        let foreign = HTTPCookie(properties: [
+            .name: "other",
+            .value: "keep",
+            .domain: "unrelated.example.org",
+            .path: "/"
+        ])!
+        cookieStorage.setCookie(foreign)
+        authService.currentUser = Self.signedInUser()
+        authService.isAuthenticated = true
+
+        await authService.logout()
+
+        XCTAssertNil(refreshCookieValue())
+        XCTAssertEqual(cookieStorage.cookies?.map(\.name), ["other"])
+    }
+
+    /// Without a stored refresh cookie the restore sends nothing.
+    func testRestoreWithoutStoredCookieSendsNoRequest() async {
+        let recorder = recorder!
+        for cookie in cookieStorage.cookies ?? [] {
+            cookieStorage.deleteCookie(cookie)
+        }
+        MockURLProtocol.requestHandler = { request in
+            recorder.record(request)
+            return Self.refreshSuccess(for: request, wsToken: "unexpected")
+        }
+
+        let restored = await authService.restoreSession()
+
+        XCTAssertFalse(restored)
+        XCTAssertEqual(recorder.count, 0)
+    }
+
+    /// Blocker B: the backend changes while the restore is in flight.
+    /// The late success from the previous backend is not applied and
+    /// leaves no WebSocket ticket behind.
+    func testBackendChangeDuringRestoreDiscardsLateSuccess() async {
+        let barrier = RequestBarrier()
+        let backend = BackendBox(AppConfig.apiBaseURL)
+        useHeldRefreshSession(barrier, baseURLProvider: { backend.value })
+        storeRefreshCookie("persisted-cookie")
+        MockURLProtocol.requestHandler = { request in
+            Self.refreshSuccess(for: request, wsToken: "old-backend-ws-token", setCookie: "old-backend-cookie")
+        }
+
+        let restore = Task { @MainActor in await self.authService.restoreSession() }
+        await barrier.waitUntilArrived()
+        backend.value = "https://other-backend.example.com/api"
+        barrier.release()
+        let restored = await restore.value
+
+        XCTAssertFalse(restored)
+        XCTAssertFalse(authService.isAuthenticated)
+        XCTAssertNil(authService.currentUser)
+        XCTAssertNil(authService.getWsToken())
+        let handshake = await authService.fetchWsToken(forHandshake: true)
+        XCTAssertEqual(handshake, .rejected, "no WebSocket ticket may survive from the previous backend")
+        XCTAssertEqual(refreshCookieValue(), "persisted-cookie", "the old backend's rotated cookie must not be stored")
+    }
+
+    /// Blocker B: Save on the login screen invalidates a pending restore
+    /// even before the new URL is read back.
+    func testSavingBackendOnLoginScreenInvalidatesPendingRestore() async throws {
+        let barrier = RequestBarrier()
+        useHeldRefreshSession(barrier)
+        storeRefreshCookie("persisted-cookie")
+        MockURLProtocol.requestHandler = { request in
+            Self.refreshSuccess(for: request, wsToken: "late-ws-token")
+        }
+        let suiteName = "test.AuthServiceSessionRestoreTests.backend.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let viewModel = LoginViewModel(
+            authService: authService,
+            backendURLStore: BackendURLStore(userDefaults: defaults)
+        )
+
+        let restore = Task { @MainActor in await self.authService.restoreSession() }
+        await barrier.waitUntilArrived()
+        viewModel.saveBackendOverride(try XCTUnwrap(URL(string: "https://other-backend.example.com")))
+        barrier.release()
+        let restored = await restore.value
+
+        XCTAssertFalse(restored)
+        XCTAssertFalse(authService.isAuthenticated)
+        XCTAssertNil(authService.getWsToken())
+    }
+
+    /// Reset on the login screen invalidates a pending restore too.
+    func testResettingBackendOnLoginScreenInvalidatesPendingRestore() async throws {
+        let barrier = RequestBarrier()
+        useHeldRefreshSession(barrier)
+        storeRefreshCookie("persisted-cookie")
+        MockURLProtocol.requestHandler = { request in
+            Self.refreshSuccess(for: request, wsToken: "late-ws-token")
+        }
+        let suiteName = "test.AuthServiceSessionRestoreTests.reset.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let viewModel = LoginViewModel(
+            authService: authService,
+            backendURLStore: BackendURLStore(userDefaults: defaults)
+        )
+
+        let restore = Task { @MainActor in await self.authService.restoreSession() }
+        await barrier.waitUntilArrived()
+        viewModel.resetBackendOverride()
+        barrier.release()
+        let restored = await restore.value
+
+        XCTAssertFalse(restored)
+        XCTAssertFalse(authService.isAuthenticated)
+    }
+
+    /// Blocker B: the wallet-hint retry stays on the pinned backend and
+    /// its result is discarded once the backend changed.
+    func testWalletHintRetryStaysOnPinnedBackend() async {
+        let recorder = recorder!
+        let backend = BackendBox(AppConfig.apiBaseURL)
+        let originalHost = URL(string: AppConfig.apiBaseURL)?.host
+        let state = appState!
+        state.selectedWalletPublicId = "w-gone"
+        authService = AuthService(
+            session: currentSession(),
+            apiBaseURLProvider: { backend.value },
+            appStateProvider: { state }
+        )
+        MockURLProtocol.requestHandler = { request in
+            recorder.record(request)
+            if recorder.count == 1 {
+                backend.value = "https://other-backend.example.com/api"
+                return MockURLProtocol.errorResponse(statusCode: 404, message: "wallet not found")
+            }
+            return Self.refreshSuccess(for: request, wsToken: "old-backend-ws-token")
+        }
+
+        let restored = await authService.restoreSession()
+
+        XCTAssertEqual(recorder.hosts, [originalHost], "a superseded 404 must not trigger the retry at all")
+        XCTAssertFalse(restored)
+        XCTAssertNil(authService.getWsToken())
+        XCTAssertEqual(state.selectedWalletPublicId, "w-gone", "a superseded response must not clear the selection")
+    }
+
+    /// The hintless retry goes to the pinned backend while the restore
+    /// still owns the session.
+    func testWalletHintRetryUsesPinnedBackendURL() async {
+        let recorder = recorder!
+        let state = appState!
+        state.selectedWalletPublicId = "w-gone"
+        MockURLProtocol.requestHandler = { request in
+            recorder.record(request)
+            if recorder.count == 1 {
+                return MockURLProtocol.errorResponse(statusCode: 404, message: "wallet not found")
+            }
+            return Self.refreshSuccess(for: request, wsToken: "recovered-ws-token")
+        }
+
+        let restored = await authService.restoreSession()
+
+        let host = URL(string: AppConfig.apiBaseURL)?.host
+        XCTAssertTrue(restored)
+        XCTAssertEqual(recorder.hosts, [host, host])
+    }
+
     /// The fenced restore still sends the persisted cookie and, while it
     /// owns the session, stores the rotated one.
     func testRestoreSendsPersistedCookieAndStoresRotatedCookie() async throws {
@@ -403,7 +602,10 @@ final class AuthServiceSessionRestoreTests: XCTestCase {
     /// Rebuild the service on a session whose refresh responses wait for
     /// ``barrier``. The response is held off the URLProtocol thread, so
     /// login and logout requests are still served meanwhile.
-    private func useHeldRefreshSession(_ barrier: RequestBarrier) {
+    private func useHeldRefreshSession(
+        _ barrier: RequestBarrier,
+        baseURLProvider: @escaping @MainActor () -> String = { AppConfig.apiBaseURL }
+    ) {
         HeldRefreshURLProtocol.barrier = barrier
         addTeardownBlock { HeldRefreshURLProtocol.barrier = nil }
         let configuration = URLSessionConfiguration.ephemeral
@@ -411,22 +613,32 @@ final class AuthServiceSessionRestoreTests: XCTestCase {
         let session = URLSession(configuration: configuration)
         cookieStorage = session.configuration.httpCookieStorage
         let state = appState!
-        authService = AuthService(session: session, appStateProvider: { state })
+        authService = AuthService(
+            session: session,
+            apiBaseURLProvider: baseURLProvider,
+            appStateProvider: { state }
+        )
     }
 
-    private var cookieURL: URL {
-        URL(string: AppConfig.apiBaseURL)!
+    private func currentSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockURLProtocol.self]
+        configuration.httpCookieStorage = cookieStorage
+        return URLSession(configuration: configuration)
     }
 
     private func storeRefreshCookie(_ value: String) {
-        let cookie = HTTPCookie(properties: [
+        cookieStorage.setCookie(Self.makeRefreshCookie(value))
+    }
+
+    nonisolated private static func makeRefreshCookie(_ value: String) -> HTTPCookie {
+        HTTPCookie(properties: [
             .name: "refresh_token",
             .value: value,
-            .domain: cookieURL.host ?? "localhost",
+            .domain: URL(string: AppConfig.apiBaseURL)?.host ?? "localhost",
             .path: "/",
             .expires: Date(timeIntervalSinceNow: 7 * 24 * 3600)
         ])!
-        cookieStorage.setCookie(cookie)
     }
 
     private func refreshCookieValue() -> String? {
@@ -567,6 +779,10 @@ private final class RestoreRequestRecorder: @unchecked Sendable {
         lock.withLock { requests.compactMap { $0.httpMethod } }
     }
 
+    var hosts: [String?] {
+        lock.withLock { requests.map { $0.url?.host } }
+    }
+
     var cookieHeaders: [String] {
         lock.withLock { requests.compactMap { $0.value(forHTTPHeaderField: "Cookie") } }
     }
@@ -663,5 +879,21 @@ private final class HeldRefreshURLProtocol: MockURLProtocol {
 
     private func deliverHeldResponse() {
         super.startLoading()
+    }
+}
+
+/// Mutable backend URL shared between a test and the service's
+/// ``apiBaseURLProvider``, standing in for ``BackendURLStore``.
+private final class BackendBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: String
+
+    init(_ value: String) {
+        stored = value
+    }
+
+    var value: String {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
     }
 }

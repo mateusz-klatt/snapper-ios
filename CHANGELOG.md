@@ -15,10 +15,13 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   placeholder waits at most 10 seconds before showing the login screen, and a
   restore that finishes later still signs the user in. An offline launch keeps
   the stored session for the next attempt. A restore that is still running when
-  the user signs in or out is discarded together with its cookies.
+  the user signs in or out, or changes the backend, is discarded together with
+  its cookies.
+- Signing out now always deletes the stored session cookies, so a sign-out made
+  while offline is not undone by the next launch.
 - A brief network or server failure while the live connection fetches its token
-  no longer signs the user out; the app reconnects instead. Only a rejected
-  session ends it.
+  no longer signs the user out, and neither does a server handshake timeout;
+  the app reconnects instead. Only a rejected session ends it.
 
 ## [4.0.0] — 2026-12-03
 

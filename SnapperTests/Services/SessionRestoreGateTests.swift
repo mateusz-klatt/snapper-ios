@@ -59,6 +59,33 @@ final class SessionRestoreGateTests: XCTestCase {
         restore.cancel()
     }
 
+    /// Follow-up: an early success is published before the timer is
+    /// cancelled, so the timer's cancellation wake-up never reports it
+    /// as a timeout.
+    func testEarlySuccessIsNeverReportedAsTimeout() async {
+        for _ in 0..<200 {
+            let restore = Task<Bool, Never> { true }
+
+            let result = await SessionRestoreGate.wait(
+                for: restore,
+                deadline: .seconds(3600),
+                sleep: { duration in try? await Task.sleep(for: duration) }
+            )
+
+            XCTAssertEqual(result, true)
+        }
+    }
+
+    /// RootView routing: the placeholder shows only until the gate
+    /// finishes, and an authenticated session always wins, including a
+    /// restore that succeeds after the deadline.
+    func testRootViewRouting() {
+        XCTAssertEqual(RootView.Route.resolve(isAuthenticated: false, restoreFinished: false), .restoring)
+        XCTAssertEqual(RootView.Route.resolve(isAuthenticated: false, restoreFinished: true), .login)
+        XCTAssertEqual(RootView.Route.resolve(isAuthenticated: true, restoreFinished: false), .main)
+        XCTAssertEqual(RootView.Route.resolve(isAuthenticated: true, restoreFinished: true), .main)
+    }
+
     nonisolated private static func parkForever() async {
         try? await Task.sleep(for: .seconds(3600))
     }

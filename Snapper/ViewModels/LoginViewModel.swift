@@ -52,12 +52,16 @@ final class LoginViewModel {
         backendDraft = currentURL
     }
 
+    /// Changing the backend invalidates a cold-start restore that may
+    /// still be running against the previous one.
     func saveBackendOverride(_ url: URL) {
+        authService.invalidatePendingRestore()
         backendURLStore.saveOverride(url)
         refillBackendDraft()
     }
 
     func resetBackendOverride() {
+        authService.invalidatePendingRestore()
         backendURLStore.clearOverride()
         refillBackendDraft()
     }
