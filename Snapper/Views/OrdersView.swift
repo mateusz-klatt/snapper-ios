@@ -45,7 +45,7 @@ struct OrdersView: View {
                     if let viewModel {
                         if OrdersViewModel.shouldShowLoadingPlaceholder(
                             isLoading: viewModel.isLoading,
-                            activeSegmentIsEmpty: activeSegmentIsEmpty(viewModel: viewModel)
+                            activeSegmentIsEmpty: viewModel.isSegmentEmpty(segment)
                         ) {
                             Section {
                                 HStack(spacing: 8) {
@@ -112,6 +112,20 @@ struct OrdersView: View {
                 .listStyle(.insetGrouped)
                 .scrollContentBackground(.hidden)
                 .background(Color.bgBase)
+                .overlay {
+                    if let viewModel, OrdersViewModel.shouldShowEmptyState(
+                        isLoading: viewModel.isLoading,
+                        errorMessage: viewModel.errorMessage,
+                        activeSegmentIsEmpty: viewModel.isSegmentEmpty(segment)
+                    ) {
+                        ContentUnavailableView(
+                            LocalizedStringKey(segment.emptyTitleKey),
+                            systemImage: segment.emptySystemImage,
+                            description: Text(LocalizedStringKey(segment.emptyMessageKey))
+                        )
+                        .accessibilityIdentifier("orders.empty.\(segment.rawValue)")
+                    }
+                }
                 .refreshable { await viewModel?.load() }
             }
             .navigationTitle(LocalizedStringKey("orders.navTitle"))
@@ -222,14 +236,6 @@ struct OrdersView: View {
             }
         )
     }
-
-    private func activeSegmentIsEmpty(viewModel: OrdersViewModel) -> Bool {
-        switch segment {
-        case .open: return viewModel.filteredOpen.isEmpty
-        case .recent: return viewModel.filteredRecent.isEmpty
-        case .fills: return viewModel.filteredFills.isEmpty
-        }
-    }
 }
 
 enum OrdersSegment: String, CaseIterable, Identifiable {
@@ -256,6 +262,26 @@ enum OrdersSegment: String, CaseIterable, Identifiable {
         case .open: return "orders.segment.open"
         case .recent: return "orders.segment.recent"
         case .fills: return "orders.segment.fills"
+        }
+    }
+
+    /// Catalog key for the empty-state title shown when the segment
+    /// has no rows, mirroring the Positions "No open positions" state.
+    var emptyTitleKey: String {
+        return "orders.empty.\(rawValue).title"
+    }
+
+    /// Catalog key for the empty-state description line.
+    var emptyMessageKey: String {
+        return "orders.empty.\(rawValue).message"
+    }
+
+    /// SF Symbol for the empty-state illustration.
+    var emptySystemImage: String {
+        switch self {
+        case .open: return "list.bullet.rectangle"
+        case .recent: return "clock.arrow.circlepath"
+        case .fills: return "checkmark.circle"
         }
     }
 }

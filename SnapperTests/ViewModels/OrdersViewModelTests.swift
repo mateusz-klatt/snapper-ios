@@ -532,6 +532,40 @@ final class OrdersViewModelTests: XCTestCase {
         XCTAssertTrue(fills.contains { $0.publicId == "exec-system" })
     }
 
+    /// Every segment starts empty, so the view shows its empty state.
+    func testIsSegmentEmptyWithNoData() {
+        let viewModel = makeViewModel()
+        for segment in OrdersSegment.allCases {
+            XCTAssertTrue(viewModel.isSegmentEmpty(segment), "\(segment) must start empty")
+        }
+    }
+
+    /// A filled order lands in Recent but not Open, so Open stays empty
+    /// and keeps its "No open orders" state.
+    func testIsSegmentEmptyTracksEachSegment() {
+        let viewModel = makeViewModel()
+        viewModel.orders = [makeOrder(publicId: "ord-filled", status: "filled")]
+        XCTAssertTrue(viewModel.isSegmentEmpty(.open))
+        XCTAssertFalse(viewModel.isSegmentEmpty(.recent))
+        XCTAssertTrue(viewModel.isSegmentEmpty(.fills))
+
+        viewModel.orders = [makeOrder(publicId: "ord-open", status: "open")]
+        viewModel.executions = [makeExecution(publicId: "exec-1")]
+        XCTAssertFalse(viewModel.isSegmentEmpty(.open))
+        XCTAssertFalse(viewModel.isSegmentEmpty(.fills))
+    }
+
+    /// Wallet scoping applies: rows owned by another wallet do not count.
+    func testIsSegmentEmptyRespectsWalletScope() {
+        let viewModel = makeViewModel()
+        appState.selectedWalletPublicId = "w-A"
+        viewModel.orders = [makeOrder(publicId: "ord-B", status: "open", walletPublicId: "w-B")]
+        viewModel.executions = [makeExecution(publicId: "exec-B", walletPublicId: "w-B")]
+        XCTAssertTrue(viewModel.isSegmentEmpty(.open))
+        XCTAssertTrue(viewModel.isSegmentEmpty(.recent))
+        XCTAssertTrue(viewModel.isSegmentEmpty(.fills))
+    }
+
     func testDerivedExchangesUniquesAndPreservesOrder() {
         let viewModel = makeViewModel()
         viewModel.orders = [

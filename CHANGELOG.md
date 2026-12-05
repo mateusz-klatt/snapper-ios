@@ -6,6 +6,20 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The trader status on Home shows a translated label, such as "Running" or
+  "Stopped", instead of the raw value `not_running` (#253).
+- An empty Orders tab now says so: Open shows "No open orders", Recent shows
+  "No recent orders" and Fills shows "No fills", instead of a blank area. The
+  "+" button for a new order stays in the toolbar (#254).
+
+### Changed
+
+- The wallet picker shows each wallet as "name · Mode", for example
+  "paper · Paper" or "main · Live", instead of "paper (paper)". This matches
+  Android (#255).
+
 ## [4.0.1] — 2026-12-05
 
 ### Fixed

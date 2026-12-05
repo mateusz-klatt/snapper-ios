@@ -255,7 +255,7 @@ final class WalletPickerViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.currentLabel, "Select wallet")
         /// Cached wallets + matching selection: the wallet display name.
         appState.selectedWalletPublicId = "p-1"
-        XCTAssertEqual(viewModel.currentLabel, "default")
+        XCTAssertEqual(viewModel.currentLabel, "default · Live")
         /// Empty + error state: collapses to "Wallets unavailable".
         appState.availableWallets = []
         appState.selectedWalletPublicId = nil

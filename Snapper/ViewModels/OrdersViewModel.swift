@@ -121,6 +121,15 @@ final class OrdersViewModel {
         )
     }
 
+    /// Whether ``segment`` has no rows for the current wallet scope.
+    func isSegmentEmpty(_ segment: OrdersSegment) -> Bool {
+        switch segment {
+        case .open: return filteredOpen.isEmpty
+        case .recent: return filteredRecent.isEmpty
+        case .fills: return filteredFills.isEmpty
+        }
+    }
+
     /// Unique exchange identifiers derived from the orders +
     /// executions already loaded. Powers `NewOrderSheet`'s exchange
     /// picker bootstrap when the user has no other venue catalog
@@ -314,5 +323,21 @@ final class OrdersViewModel {
         activeSegmentIsEmpty: Bool
     ) -> Bool {
         return isLoading && activeSegmentIsEmpty
+    }
+
+    /// Decision helper for the per-segment empty state. Shown once a
+    /// load has settled with no rows in the active segment, so the user
+    /// sees "No open orders" (or the Recent / Fills equivalent) instead
+    /// of a blank list. Suppressed while loading, where the "Loading…"
+    /// placeholder owns the space, and while the load-error banner is
+    /// up, so an empty list after a failure is not reported as "no
+    /// orders".
+    static func shouldShowEmptyState(
+        isLoading: Bool,
+        errorMessage: String?,
+        activeSegmentIsEmpty: Bool
+    ) -> Bool {
+        guard activeSegmentIsEmpty, !isLoading else { return false }
+        return !shouldShowLoadError(errorMessage: errorMessage, isLoading: isLoading)
     }
 }
