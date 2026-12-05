@@ -25,7 +25,7 @@ class AuthService: ObservableObject {
     /// each receive a 401 would each call ``fetchFreshWsToken()`` ->
     /// stampede of refresh requests + race-y double logout when the
     /// refresh itself returns 401.
-    private var refreshTask: Task<RefreshOutcome, Never>?
+    private var refreshTask: Task<RefreshData?, Never>?
     private var refreshTaskId: UInt64?
     private var nextRefreshTaskId: UInt64 = 0
     /// Invalidates refresh work that belongs to a session being torn
@@ -283,63 +283,28 @@ class AuthService: ObservableObject {
     /// their own. Once the inner task completes, ``defer`` clears
     /// the slot so the next refresh window starts fresh.
     func fetchFreshWsToken() async -> String? {
-        let outcome = await refresh()
-        return outcome.data?.wsToken
+        let fresh = await refresh()
+        return fresh?.wsToken
     }
 
     func selectActiveWallet(_ publicId: String) async -> Bool {
         guard !isLoggingOut, currentUser != nil else { return false }
-        let appState = appStateProvider()
-        guard !appState.rejectedWalletIds.contains(publicId) else { return false }
-        guard appState.availableWallets.contains(where: { $0.publicId == publicId }) else {
-            if !appState.availableWallets.isEmpty, appState.selectedWalletPublicId == publicId {
-                appState.selectedWalletPublicId = nil
-            }
-            return false
-        }
+        guard !appStateProvider().rejectedWalletIds.contains(publicId) else { return false }
         if currentUser?.activeWalletPublicId == publicId {
             return true
         }
-        let outcome = await refresh(
+        let fresh = await refresh(
             payload: RefreshTokenPayload(
                 activeWalletPublicId: publicId,
                 clearActiveWallet: nil
             )
         )
-        /// A rejected session must end in the same logout the WebSocket
-        /// caller performs; returning false alone would leave local auth
-        /// state live on a session the backend no longer honours.
-        if outcome.sessionRejected {
-            if currentUser != nil {
-                await logout()
-            }
-            return false
-        }
-        return outcome.data?.user.activeWalletPublicId == publicId
+        return fresh?.user.activeWalletPublicId == publicId
     }
 
-    /// Result of one coalesced refresh. ``sessionRejected`` marks an
-    /// authentication rejection (HTTP 401, or a wallet-not-visible 404
-    /// that persists after the hintless retry) as opposed to a transient
-    /// failure, so wallet-only callers can log out like the WebSocket
-    /// caller does.
-    private struct RefreshOutcome {
-        let data: RefreshData?
-        let sessionRejected: Bool
-
-        static let failed = RefreshOutcome(data: nil, sessionRejected: false)
-        static let rejected = RefreshOutcome(data: nil, sessionRejected: true)
-    }
-
-    /// Exact ``detail`` the backend's refresh wallet-hint validation
-    /// returns with HTTP 404 when the hinted wallet is outside the
-    /// caller's visibility. Any other 404 body (for example a missing
-    /// route) is an ordinary refresh failure.
-    private static let walletNotVisibleDetail = "wallet not found"
-
-    private func refresh(payload: RefreshTokenPayload? = nil) async -> RefreshOutcome {
+    private func refresh(payload: RefreshTokenPayload? = nil) async -> RefreshData? {
         let generation = refreshGeneration
-        guard !isLoggingOut, currentUser != nil else { return .failed }
+        guard !isLoggingOut, currentUser != nil else { return nil }
 
         /// Payload callers that need a different wallet scope wait for
         /// every already-running rotation before taking ownership of
@@ -348,31 +313,32 @@ class AuthService: ObservableObject {
         /// create the next request. The others must observe and await it
         /// instead of starting concurrent one-use refresh rotations.
         while let existing = refreshTask {
-            let outcome = await existing.value
+            let fresh = await existing.value
             guard refreshGeneration == generation, !isLoggingOut else {
-                return .failed
+                return nil
             }
-            if outcome.sessionRejected || refreshResult(outcome.data, satisfies: payload) {
-                return outcome
+            if refreshResult(fresh, satisfies: payload) {
+                return fresh
             }
         }
 
         guard refreshGeneration == generation,
               !isLoggingOut,
               currentUser != nil else {
-            return .failed
+            return nil
         }
 
+        /// A wallet the backend already rejected in this session is
+        /// never sent as a hint again.
         if let requestedWalletId = payload?.activeWalletPublicId,
-           appStateProvider().rejectedWalletIds.contains(requestedWalletId)
-            || !appStateProvider().availableWallets.contains(where: { $0.publicId == requestedWalletId }) {
-            return .failed
+           appStateProvider().rejectedWalletIds.contains(requestedWalletId) {
+            return nil
         }
 
         nextRefreshTaskId &+= 1
         let taskId = nextRefreshTaskId
-        let task = Task<RefreshOutcome, Never> { @MainActor [weak self] in
-            guard let self else { return .failed }
+        let task = Task<RefreshData?, Never> { @MainActor [weak self] in
+            guard let self else { return nil }
             defer {
                 /// A cancelled task may finish after a new session has
                 /// started. Clear only the exact slot this task owns so
@@ -387,9 +353,9 @@ class AuthService: ObservableObject {
                   self.refreshGeneration == generation,
                   !self.isLoggingOut,
                   self.currentUser != nil else {
-                return .failed
+                return nil
             }
-            let outcome = await self.performRefresh(payload: payload)
+            let freshToken = await self.performRefresh(payload: payload)
             /// Bail out before the slot write if logout cancelled
             /// the task while the refresh was in flight — applying
             /// a freshly-minted token to a torn-down session would
@@ -398,9 +364,9 @@ class AuthService: ObservableObject {
             if Task.isCancelled ||
                 self.refreshGeneration != generation ||
                 self.isLoggingOut {
-                return .failed
+                return nil
             }
-            if let freshToken = outcome.data {
+            if let freshToken {
                 self.wsToken = freshToken.wsToken
                 self.currentUser = freshToken.user
                 await DeviceRegistrationService.shared().updatePermission(
@@ -409,10 +375,10 @@ class AuthService: ObservableObject {
                 guard !Task.isCancelled,
                       self.refreshGeneration == generation,
                       !self.isLoggingOut else {
-                    return .failed
+                    return nil
                 }
             }
-            return outcome
+            return freshToken
         }
         refreshTask = task
         refreshTaskId = taskId
@@ -441,12 +407,9 @@ class AuthService: ObservableObject {
     /// Bare refresh request — callers go through ``refresh(payload:)``
     /// so concurrent session rotations coalesce. The slot owner writes
     /// refreshed session state only after its cancellation check.
-    private func performRefresh(
-        payload: RefreshTokenPayload?,
-        afterHintRejection: Bool = false
-    ) async -> RefreshOutcome {
+    private func performRefresh(payload: RefreshTokenPayload?) async -> RefreshData? {
         guard let url = URL(string: "\(apiBaseURLProvider())\(AppConfig.Endpoints.refresh)") else {
-            return .failed
+            return nil
         }
 
         var request = URLRequest(url: url)
@@ -467,7 +430,7 @@ class AuthService: ObservableObject {
                 request.httpBody = try Self.envelopeEncoder.encode(envelope)
             } catch {
                 logger.error("Failed to encode refresh request: \(error)")
-                return .failed
+                return nil
             }
         }
         /// Cap refresh attempts at 10s — see logoutFromServer comment for
@@ -479,46 +442,61 @@ class AuthService: ObservableObject {
             let (data, response) = try await session.data(for: request)
 
             guard let httpResponse = response as? HTTPURLResponse else {
-                return .failed
+                return nil
             }
 
-            if httpResponse.statusCode == 401 {
-                return .rejected
-            }
-
-            if httpResponse.statusCode == 404, Self.isWalletNotVisible(data) {
-                if afterHintRejection {
-                    return .rejected
-                }
-                guard let rejectedWalletId = payload?.activeWalletPublicId,
-                      !Task.isCancelled,
-                      !isLoggingOut else {
-                    return .failed
-                }
-                logger.warning("Refresh rejected invisible wallet hint; clearing selection and retrying without hint")
-                appStateProvider().evictWallet(rejectedWalletId)
-                return await performRefresh(payload: nil, afterHintRejection: true)
+            if httpResponse.statusCode == 404,
+               let rejectedWalletId = payload?.activeWalletPublicId,
+               Self.isWalletNotVisible(data) {
+                return await retryWithoutRejectedHint(rejectedWalletId)
             }
 
             guard httpResponse.statusCode == 200 else {
-                return .failed
+                return nil
             }
 
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             let refreshResponse = try decoder.decode(RefreshResponse.self, from: data)
-            return RefreshOutcome(data: refreshResponse.payload, sessionRejected: false)
+            return refreshResponse.payload
         } catch {
             logger.error("Failed to fetch fresh ws_token: \(error)")
-            return .failed
+            return nil
         }
     }
+}
+
+extension AuthService {
+    /// Exact ``detail`` the backend's refresh wallet-hint validation
+    /// returns with HTTP 404 when the hinted wallet is outside the
+    /// caller's visibility. Any other 404 body is an ordinary refresh
+    /// failure.
+    private static let walletNotVisibleDetail = "wallet not found"
 
     private static func isWalletNotVisible(_ data: Data) -> Bool {
         guard let errorResponse = try? JSONDecoder().decode(ErrorResponse.self, from: data) else {
             return false
         }
         return errorResponse.detail == walletNotVisibleDetail
+    }
+
+    /// The backend rejected the wallet hint as not visible. That says
+    /// nothing about the session itself, so the persisted selection is
+    /// cleared and the refresh is retried exactly once without a hint.
+    /// The retry carries no hint, so it can never take this path again.
+    /// A failed retry (for example a 401) returns `nil`, and callers
+    /// handle it exactly as they handle any failed refresh today.
+    private func retryWithoutRejectedHint(_ rejectedWalletId: String) async -> RefreshData? {
+        guard !Task.isCancelled, !isLoggingOut else { return nil }
+        logger.warning("Refresh rejected an invisible wallet hint; clearing the selection and retrying without a hint")
+        let appState = appStateProvider()
+        if appState.selectedWalletPublicId == rejectedWalletId {
+            appState.selectedWalletPublicId = nil
+        }
+        /// Record the rejection for the rest of the session so the wallet
+        /// stays out of the cache and is never sent as a hint again.
+        appState.evictWallet(rejectedWalletId)
+        return await performRefresh(payload: nil)
     }
 }
 

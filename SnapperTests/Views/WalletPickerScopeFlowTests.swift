@@ -6,8 +6,8 @@ import XCTest
 /// that both the appearance task and the Retry button call, against a
 /// real ``AuthService`` on a stubbed URL session and a ``MockAPIClient``
 /// wallet list. The tests cover the parts of the flow that service-only
-/// tests miss: Retry scoping, late list responses, and the rollback
-/// after a logout.
+/// tests miss: Retry scoping, late list responses, and rejected wallets
+/// that a later list response still contains.
 @MainActor
 final class WalletPickerScopeFlowTests: XCTestCase {
 
@@ -173,57 +173,6 @@ final class WalletPickerScopeFlowTests: XCTestCase {
         let resent = await authService.selectActiveWallet("w-evicted")
         XCTAssertFalse(resent)
         XCTAssertEqual(requests.hints(), ["w-evicted", "w-survivor"])
-    }
-
-    /// A 401 on the appearance refresh logs out, and the logout empties
-    /// the wallet list. The picker must not treat that as a reason to
-    /// roll back and delete the valid saved preference.
-    func testAppearance401KeepsSavedPreference() async throws {
-        appState.selectedWalletPublicId = "w-saved"
-        let viewModel = WalletPickerViewModel(api: mockAPI, appState: appState)
-        let wallets = [Self.wallet("w-other"), Self.wallet("w-saved")]
-        mockAPI.fetchWalletsHandler = { wallets }
-        let requests = RecordedRequests()
-        let logoutCount = RecordedRequests()
-        MockURLProtocol.requestHandler = { request in
-            if request.url?.path.hasSuffix(AppConfig.Endpoints.logout) == true {
-                logoutCount.append(request)
-                return MockURLProtocol.errorResponse(statusCode: 200, message: "logged out")
-            }
-            requests.append(request)
-            return MockURLProtocol.errorResponse(statusCode: 401, message: "Invalid refresh token")
-        }
-
-        await WalletPicker.refreshWallets(viewModel: viewModel, scoper: authService)
-
-        XCTAssertEqual(requests.hints(), ["w-saved"])
-        XCTAssertEqual(logoutCount.count, 1)
-        XCTAssertFalse(authService.isAuthenticated)
-        XCTAssertTrue(appState.availableWallets.isEmpty)
-        XCTAssertEqual(appState.selectedWalletPublicId, "w-saved")
-        XCTAssertEqual(userDefaults.string(forKey: "selected_wallet_public_id"), "w-saved")
-    }
-
-    /// A 401 that arrives after the load replaced an invisible saved
-    /// wallet with a fallback keeps the fallback. The teardown is not
-    /// evidence against the fallback wallet.
-    func testAppearance401AfterFallbackKeepsFallbackPreference() async throws {
-        appState.selectedWalletPublicId = "w-gone"
-        let viewModel = WalletPickerViewModel(api: mockAPI, appState: appState)
-        let wallets = [Self.wallet("w-fallback")]
-        mockAPI.fetchWalletsHandler = { wallets }
-        MockURLProtocol.requestHandler = { request in
-            if request.url?.path.hasSuffix(AppConfig.Endpoints.logout) == true {
-                return MockURLProtocol.errorResponse(statusCode: 200, message: "logged out")
-            }
-            return MockURLProtocol.errorResponse(statusCode: 401, message: "Invalid refresh token")
-        }
-
-        await WalletPicker.refreshWallets(viewModel: viewModel, scoper: authService)
-
-        XCTAssertFalse(authService.isAuthenticated)
-        XCTAssertEqual(appState.selectedWalletPublicId, "w-fallback")
-        XCTAssertEqual(userDefaults.string(forKey: "selected_wallet_public_id"), "w-fallback")
     }
 
     private static func wallet(_ publicId: String) -> WalletInfo {
