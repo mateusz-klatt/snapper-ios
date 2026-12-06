@@ -133,4 +133,14 @@ final class LocaleFormattersTests: XCTestCase {
         XCTAssertFalse(enIE.contains(".0"),
                        "fractionDigits=0 must trim fractional part: got \(enIE)")
     }
+
+    /// A sub-cent balance keeps its significant digits instead of
+    /// rounding to ``0.00``; whole and cent values keep two digits.
+    func testFormattedStockKeepsSubCentValuesVisible() {
+        XCTAssertEqual(0.004.formattedStock(in: .us), "0.004")
+        XCTAssertEqual(1234.5.formattedStock(in: .us), "1,234.50")
+        XCTAssertEqual(0.0.formattedStock(in: .us), "0.00")
+        XCTAssertEqual((-0.00012345).formattedStock(in: .us), "-0.00012345")
+        XCTAssertEqual(0.004.formattedStock(in: .pl), "0,004")
+    }
 }

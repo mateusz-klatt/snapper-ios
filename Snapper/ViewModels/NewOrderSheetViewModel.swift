@@ -37,10 +37,13 @@ import os
 ///    new sheet presentation gets a new key, so corrected orders
 ///    cannot conflict with an earlier attempt's backend fingerprint.
 ///
-/// 4. **Re-entry guard on submit.** A submit in flight rejects a
-///    second tap before the closure runs, so a frantic
-///    double-tap cannot fire two parallel `createOrder`
-///    requests.
+/// 4. **Review, then Confirm (snapper-ios #258).** Review freezes the
+///    body, mints the envelope and encodes the wire bytes ONCE, and
+///    captures the session it was reviewed in. Review is refused while
+///    the create gate is closed (an unresolved order exists). Confirm
+///    is armed ``confirmArmDelay`` after the review first appears,
+///    carries the review's token, and the first Confirm spends it, so
+///    a frantic double-tap cannot send twice.
 @MainActor
 @Observable
 final class NewOrderSheetViewModel {
@@ -89,6 +92,20 @@ final class NewOrderSheetViewModel {
     private(set) var idempotencyKey: String
     private var lastPayloadFingerprint: Data?
     private let api: APIClientProtocol
+    private let sessionProvider: @MainActor () -> OrderSession?
+    private let createGate: @MainActor () -> Bool
+
+    /// The order under review, or `nil` while the form is edited.
+    private(set) var review: OrderReview?
+    /// Whether Confirm may be tapped: set ``confirmArmDelay`` after the
+    /// review first appears, cleared when its token is spent.
+    private(set) var confirmArmed = false
+    private var lastReviewToken = 0
+    private var spentReviewToken: Int?
+
+    /// How long Confirm stays inert after the review appears, so a tap
+    /// meant for Review cannot land on Confirm.
+    static let confirmArmDelay: Duration = .milliseconds(600)
 
     private let logger = AppLogger.make(category: "NewOrderSheetViewModel")
 
@@ -98,7 +115,9 @@ final class NewOrderSheetViewModel {
         walletIsPaper: Bool,
         defaultExchange: String? = nil,
         api: APIClientProtocol = APIClient.shared,
-        idempotencyKey: String = UUID().uuidString
+        idempotencyKey: String = UUID().uuidString,
+        sessionProvider: @escaping @MainActor () -> OrderSession? = { OrderSubmitter.shared.currentSession() },
+        createGate: @escaping @MainActor () -> Bool = { OrderSubmitter.shared.canStartCreate }
     ) {
         self.exchanges = exchanges
         self.walletPublicId = walletPublicId
@@ -106,6 +125,8 @@ final class NewOrderSheetViewModel {
         self.selectedExchange = defaultExchange ?? exchanges.first ?? ""
         self.api = api
         self.idempotencyKey = idempotencyKey
+        self.sessionProvider = sessionProvider
+        self.createGate = createGate
     }
     var needsPrice: Bool {
         return Self.needsPrice(orderType: orderType)
@@ -120,6 +141,12 @@ final class NewOrderSheetViewModel {
             form: orderFormSnapshot,
             gate: submitGateState
         )
+    }
+
+    /// Whether Review may be tapped: a valid form, no review shown and
+    /// the create gate open.
+    var canReview: Bool {
+        review == nil && canSubmit && createGate()
     }
     /// Fetch capability-aware instrument rows for the currently
     /// selected exchange. Race-safe via a post-await `guard` on
@@ -204,16 +231,57 @@ final class NewOrderSheetViewModel {
         )
     }
 
-    /// Submit the current form via the parent-injected closure.
-    /// Re-entry guard rejects a second tap while the first is in
-    /// flight; the `defer` clears `isSubmitting` so the user can
-    /// retry an unchanged order under the same idempotency key.
+    /// Review the current form: freeze the body, mint the envelope and
+    /// encode the wire ONCE, and capture the session. Refused while the
+    /// create gate is closed, without a session, or when the session's
+    /// wallet is not this sheet's wallet (the wire always carries the
+    /// wallet the record is scoped to).
     @discardableResult
-    func submit(via onSubmit: (CreateOrderBody) async -> Bool) async -> Bool {
-        guard !isSubmitting, let body = buildBody() else { return false }
+    func beginReview() -> Bool {
+        guard review == nil, !isSubmitting, createGate(),
+              let session = sessionProvider(),
+              session.scope.wallet == walletPublicId,
+              let body = buildBody(),
+              let wire = try? OrderWire.encode(Self.makeCommand(body: body)) else {
+            return false
+        }
+        lastReviewToken += 1
+        confirmArmed = false
+        review = OrderReview(token: lastReviewToken, body: body, wire: wire, session: session)
+        return true
+    }
+
+    /// Back to the form. The key is kept while the payload is unchanged.
+    func editOrder() {
+        guard !isSubmitting else { return }
+        review = nil
+        confirmArmed = false
+    }
+
+    /// Arm Confirm for the review with ``token``, once it has been on
+    /// screen for ``confirmArmDelay``.
+    func armConfirm(token: Int) {
+        guard review?.token == token, spentReviewToken != token else { return }
+        confirmArmed = true
+    }
+
+    /// Confirm the review with ``token`` through ``onConfirm``. The first
+    /// Confirm spends the token; a refused or failed confirm returns to
+    /// the form, so the next attempt is a fresh review.
+    @discardableResult
+    func confirm(token: Int, via onConfirm: (OrderReview) async -> Bool) async -> Bool {
+        guard !isSubmitting, confirmArmed, let review, review.token == token, spentReviewToken != token else {
+            return false
+        }
+        spentReviewToken = token
+        confirmArmed = false
         isSubmitting = true
         defer { isSubmitting = false }
-        return await onSubmit(body)
+        let confirmed = await onConfirm(review)
+        if !confirmed {
+            self.review = nil
+        }
+        return confirmed
     }
     /// Existing test contract; tests reference `NewOrderSheetViewModel.X`
     /// after the v0.3.1 migration.

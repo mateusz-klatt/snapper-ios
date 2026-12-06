@@ -25,15 +25,18 @@ final class WalletPickerViewModel {
 
     private let api: APIClientProtocol
     private let appState: AppState
+    private let submitter: OrderSubmitter
 
     private let logger = AppLogger.make(category: "WalletPickerViewModel")
 
     init(
         api: APIClientProtocol = APIClient.shared,
-        appState: AppState = .shared
+        appState: AppState = .shared,
+        submitter: OrderSubmitter = .shared
     ) {
         self.api = api
         self.appState = appState
+        self.submitter = submitter
     }
     var availableWallets: [WalletInfo] {
         return appState.availableWallets
@@ -159,8 +162,10 @@ final class WalletPickerViewModel {
 
     /// Apply a selection the backend scope confirmed (manual pick), or
     /// clear the shared selection, so other tabs re-scope on the next
-    /// render.
+    /// render. A manual pick also ends a Check Orders wallet scope, so
+    /// the Orders list follows the wallet the user just chose.
     func selectWallet(_ publicId: String?) {
+        submitter.clearStatusCheckWallet()
         if let publicId {
             appState.recordCommittedWalletScope(publicId)
         }

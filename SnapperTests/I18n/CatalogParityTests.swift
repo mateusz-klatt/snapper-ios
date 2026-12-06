@@ -347,14 +347,26 @@ final class CatalogParityTests: XCTestCase {
         )
     }
 
+    /// An escaped ``%%`` is a literal percent, never a placeholder, even
+    /// when a positional tail follows it.
+    func testPlaceholderScannerSkipsEscapedPercent() {
+        XCTAssertEqual(Self.placeholders(in: "100%% done"), [])
+        XCTAssertEqual(Self.placeholders(in: "%%1$@ and %%@"), [])
+        XCTAssertEqual(Self.placeholders(in: "%1$@ of %2$@, %lld%%"), ["%1$@", "%2$@", "%lld"])
+    }
+
     private static func placeholders(in string: String) -> [String] {
         var hits: [String] = []
         let scanner = Scanner(string: string)
         scanner.charactersToBeSkipped = nil
         while !scanner.isAtEnd {
             if scanner.scanString("%") != nil {
+                if scanner.scanString("%") != nil {
+                    continue
+                }
+                let position = scanner.scanCharacters(from: CharacterSet(charactersIn: "0123456789$")) ?? ""
                 if let token = scanner.scanCharacters(from: CharacterSet(charactersIn: "@dliouxefgs")) {
-                    hits.append("%" + token)
+                    hits.append("%" + position + token)
                 }
             } else {
                 _ = scanner.scanCharacter()
