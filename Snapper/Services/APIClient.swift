@@ -114,57 +114,29 @@ final class APIClient: Sendable, APIClientProtocol {
     /// only automatic retry in the client, and exactly-once-safe because
     /// 401s are produced by the auth dependency BEFORE any handler body
     /// runs — has a single implementation.
+    ///
+    /// ``bound`` marks the persisted create route: the first send is
+    /// built only while ``BoundCreate/pin`` is current (else
+    /// ``CreateNotSent`` and nothing is sent), the URL is the normalized
+    /// backend the slot is keyed on, the ``Cookie`` header is the one
+    /// captured with the pin, the body is the stored wire with no
+    /// encoder, and no redirect is followed. The replay forwards the same
+    /// ``bound``, so it goes out byte-identical under the same binding.
     private func transport(
         endpoint: String,
         method: String,
         body: Encodable?,
+        bound: BoundCreate? = nil,
         replayOf pin: SessionPin? = nil
     ) async throws -> (data: Data, statusCode: Int) {
-        /// The session is pinned before anything is built: one auth
-        /// call returns the pin together with the URL and CSRF token, so
-        /// no session change can slip in between them. A replay carries
-        /// the original request's pin and is built only while that pin
-        /// is still current. Cookies stay with URLSession's automatic
-        /// handling, from the same jar the CSRF token is read from.
-        let target = RequestTarget(
-            endpoint: endpoint,
-            method: method,
-            cookieStorage: session.configuration.httpCookieStorage,
-            clientBaseURL: apiBaseURLProvider
-        )
-        let context: RequestContext
-        if let pin {
-            guard let replay = await authService.replayContext(for: target, ifCurrent: pin) else {
-                throw CancellationError()
-            }
-            context = replay
-        } else {
-            context = await authService.requestContext(for: target)
-        }
+        let context = try await requestContext(endpoint: endpoint, method: method, bound: bound, replayOf: pin)
         guard let url = context.url else {
             throw APIError.invalidURL
         }
-
-        var request = URLRequest(url: url)
-        request.httpMethod = method
-        request.setValue(AppConfig.ContentType.json, forHTTPHeaderField: AppConfig.HTTPHeader.contentType)
-        if let csrfToken = context.csrfToken {
-            request.setValue(csrfToken, forHTTPHeaderField: AppConfig.HTTPHeader.xCSRFToken)
-        }
-
-        if let body = body {
-            let encoder = JSONEncoder()
-            encoder.keyEncodingStrategy = .convertToSnakeCase
-            /// ISO-8601 mirrors the response decoders used by the
-            /// callers; Codable Date fields (e.g.
-            /// DeviceAlertPrefBody.mute_until) would otherwise serialize
-            /// as numeric Unix timestamps and decode to a wrong instant
-            /// on the backend.
-            encoder.dateEncodingStrategy = .iso8601
-            request.httpBody = try encoder.encode(body)
-        }
-
-        let (data, response) = try await session.sameOriginData(for: request)
+        let request = try Self.makeRequest(url: url, method: method, context: context, body: body, bound: bound)
+        let (data, response) = bound == nil
+            ? try await session.sameOriginData(for: request)
+            : try await session.noRedirectData(for: request)
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.invalidResponse
@@ -197,7 +169,13 @@ final class APIClient: Sendable, APIClientProtocol {
             }
             switch await authService.refreshWsToken(pinnedTo: context.pin) {
             case .token:
-                return try await self.transport(endpoint: endpoint, method: method, body: body, replayOf: context.pin)
+                return try await self.transport(
+                    endpoint: endpoint,
+                    method: method,
+                    body: body,
+                    bound: bound,
+                    replayOf: context.pin
+                )
             case .redirectRefused:
                 throw RedirectRefused()
             case .superseded:
@@ -212,6 +190,97 @@ final class APIClient: Sendable, APIClientProtocol {
         }
 
         return (data, httpResponse.statusCode)
+    }
+
+    /// The persisted create's binding; see ``transport``.
+    private struct BoundCreate: Sendable {
+        let pin: SessionPin
+        let identity: String
+        let scope: PendingOrderRecord.Scope
+        let wire: Data
+    }
+
+    /// The session is pinned before anything is built: one auth call
+    /// returns the pin together with the URL and CSRF token (and, for a
+    /// bound create, the Cookie header), so no session change can slip
+    /// in between them. A replay carries the original request's pin and
+    /// is built only while that pin is still current. A bound create's
+    /// first send AND its replay are built only while its expected pin
+    /// is current AND the signed-in user is the record's namespace user
+    /// AND still holds the record's scope (active wallet, desk, delegate,
+    /// permissions), in one ``createContext`` step. A refusal sends
+    /// nothing: not sent on the first send, superseded (unknown) on the
+    /// replay. Other calls leave
+    /// cookies to URLSession's automatic handling, from the same jar the
+    /// CSRF token is read from.
+    private func requestContext(
+        endpoint: String,
+        method: String,
+        bound: BoundCreate?,
+        replayOf pin: SessionPin?
+    ) async throws -> RequestContext {
+        var target = RequestTarget(
+            endpoint: endpoint,
+            method: method,
+            cookieStorage: session.configuration.httpCookieStorage,
+            clientBaseURL: apiBaseURLProvider
+        )
+        target.bindsSession = bound != nil
+        if let bound {
+            let context = await authService.createContext(
+                for: target,
+                ifCurrent: pin ?? bound.pin,
+                identity: bound.identity,
+                scope: bound.scope
+            )
+            guard let context else {
+                if pin != nil {
+                    throw CancellationError()
+                }
+                throw CreateNotSent()
+            }
+            return context
+        }
+        if let pin {
+            guard let replay = await authService.replayContext(for: target, ifCurrent: pin) else {
+                throw CancellationError()
+            }
+            return replay
+        }
+        return await authService.requestContext(for: target)
+    }
+
+    private static func makeRequest(
+        url: URL,
+        method: String,
+        context: RequestContext,
+        body: Encodable?,
+        bound: BoundCreate?
+    ) throws -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue(AppConfig.ContentType.json, forHTTPHeaderField: AppConfig.HTTPHeader.contentType)
+        if let csrfToken = context.csrfToken {
+            request.setValue(csrfToken, forHTTPHeaderField: AppConfig.HTTPHeader.xCSRFToken)
+        }
+        if let bound {
+            request.httpShouldHandleCookies = false
+            if let cookieHeader = context.cookieHeader {
+                request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+            }
+            request.httpBody = bound.wire
+        } else if let body = body {
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            /// ISO-8601 mirrors the response decoders used by the
+            /// callers; Codable Date fields (e.g.
+            /// DeviceAlertPrefBody.mute_until) would otherwise serialize
+            /// as numeric Unix timestamps and decode to a wrong instant
+            /// on the backend.
+            encoder.dateEncodingStrategy = .iso8601
+            request.httpBody = try encoder.encode(body)
+        }
+        return request
     }
 
     /// Map a non-2xx response to the typed error the ViewModels surface.
@@ -554,6 +623,45 @@ final class APIClient: Sendable, APIClientProtocol {
             method: "POST",
             body: command
         )
+    }
+
+    /// Send a durably persisted create to ``POST /api/orders`` and
+    /// report what came back without interpreting it; see
+    /// ``CreateOrderClassifier/classifyCreate(_:isRetry:)``.
+    ///
+    /// ``create`` comes only from ``PendingOrderStore``, after a durable
+    /// write, and is spent here: one token is one logical attempt (its
+    /// internal 401 replay included), and a spent token sends nothing
+    /// (``CreateTransportFailure/notSent``); another attempt needs
+    /// ``PendingOrderStore/rearm(_:key:)``.
+    ///
+    /// ``pin`` is the session the record was reserved under. Nothing is
+    /// sent unless its backend normalizes to the record's namespace and,
+    /// in one step for the first send and again for the replay, it is
+    /// still the current session AND the signed-in user is the record's
+    /// namespace user. So neither an account switch nor a re-login as
+    /// someone else after the reserve can carry the order out under
+    /// another user's credentials. The request goes to the normalized
+    /// backend the slot is keyed on, with the Cookie header captured in
+    /// that same step, the stored bytes as its body and no redirect
+    /// followed. ``createOrder(command:)`` stays for the paths that do
+    /// not persist an intent yet.
+    func createOrder(_ create: DurableCreate, pin: SessionPin) async -> CreateAttempt {
+        guard create.consume(),
+              PendingOrderNamespace.normalizedBackend(pin.baseURL) == create.namespace.backend else {
+            return .failure(.notSent)
+        }
+        do {
+            let (data, statusCode) = try await transport(
+                endpoint: AppConfig.Endpoints.orders,
+                method: "POST",
+                body: nil,
+                bound: BoundCreate(pin: pin, identity: create.namespace.identity, scope: create.scope, wire: create.wire)
+            )
+            return .response(statusCode: statusCode, body: data)
+        } catch {
+            return .failure(CreateTransportFailure(error))
+        }
     }
 
     /// Cancel a live execution plan via

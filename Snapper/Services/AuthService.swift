@@ -452,16 +452,22 @@ class AuthService: ObservableObject {
         }
         guard requirementSatisfied else { return false }
 
-        /// ``ai-reviews`` deliberately has NO extra clause: the generated
-        /// requirement is ``anyPermission([readAiReviews,
-        /// submitAiReviewDecision])`` and the screen now hosts two
-        /// surfaces — the read-only decision audit list (``read:ai_reviews``)
-        /// and the delegate pending inbox (``submit:ai_review_decision``
-        /// plus the delegate identity). Narrowing the gate back to
-        /// ``read:ai_reviews`` would lock a pure ``aiDelegate`` — the very
-        /// principal the inbox exists for — out of the screen. Which of the
-        /// two surfaces actually renders is decided per-session by
-        /// ``AiReviewsViewModel``.
+        /// ``ai-reviews`` narrows the generated any-of to the surfaces the
+        /// screen can actually render, matching Android's ``Capabilities``
+        /// and the 2026-12-05 parity decision: the read-only decision
+        /// audit list (``read:ai_reviews``), or the delegate pending inbox
+        /// with its decision controls (a delegate identity, ``read:signals``
+        /// and ``submit:ai_review_decision``). A non-delegate holding only
+        /// ``submit:ai_review_decision`` would open a screen whose only
+        /// fetch 403s, so it no longer sees the entry.
+        if resource == "ai-reviews" {
+            return AiReviewsViewModel.showsEntry(
+                canReadAudit: user.effectivePermissions?.contains(.readAiReviews) == true,
+                delegatePublicId: user.delegatePublicId,
+                canReadSignals: user.effectivePermissions?.contains(.readSignals) == true,
+                canSubmitDecision: user.effectivePermissions?.contains(.submitAiReviewDecision) == true
+            )
+        }
         if resource == "backtests" {
             return user.activeWalletPublicId != nil
         }
@@ -559,6 +565,16 @@ class AuthService: ObservableObject {
     func replayContext(for target: RequestTarget, ifCurrent pin: SessionPin) -> RequestContext? {
         guard !Task.isCancelled, isSessionCurrent(pin) else { return nil }
         return RequestContext(pin: pin, baseURL: pin.baseURL, target: target)
+    }
+
+    func createContext(
+        for target: RequestTarget,
+        ifCurrent pin: SessionPin,
+        identity: String,
+        scope: PendingOrderRecord.Scope
+    ) -> RequestContext? {
+        guard let user = currentUser, user.publicId == identity, scope.isHeld(by: user) else { return nil }
+        return replayContext(for: target, ifCurrent: pin)
     }
 
     func selectActiveWallet(_ publicId: String) async -> Bool {

@@ -94,6 +94,9 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         var createOrder: @Sendable (CreateOrderCommand) async throws -> ExecutionPlanResponse = { _ in
             throw APIError.invalidResponse
         }
+        var createOrderWire: @Sendable (DurableCreate, SessionPin) async -> CreateAttempt = { _, _ in
+            .failure(.invalidResponse)
+        }
         var cancelOrder: @Sendable (String, String?) async throws -> ExecutionPlanResponse = { _, _ in
             throw APIError.invalidResponse
         }
@@ -262,6 +265,10 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     var createOrderHandler: @Sendable (CreateOrderCommand) async throws -> ExecutionPlanResponse {
         get { read(\.createOrder) }
         set { write(\.createOrder, newValue) }
+    }
+    var createOrderWireHandler: @Sendable (DurableCreate, SessionPin) async -> CreateAttempt {
+        get { read(\.createOrderWire) }
+        set { write(\.createOrderWire, newValue) }
     }
     var cancelOrderHandler: @Sendable (String, String?) async throws -> ExecutionPlanResponse {
         get { read(\.cancelOrder) }
@@ -452,6 +459,10 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
 
     func createOrder(command: CreateOrderCommand) async throws -> ExecutionPlanResponse {
         return try await createOrderHandler(command)
+    }
+
+    func createOrder(_ create: DurableCreate, pin: SessionPin) async -> CreateAttempt {
+        return await createOrderWireHandler(create, pin)
     }
 
     func cancelOrder(planPublicId: String, reason: String?) async throws -> ExecutionPlanResponse {

@@ -9,6 +9,7 @@ struct SettingsView: View {
     @Environment(AppState.self) private var appState
 
     @State private var showingLogoutAlert = false
+    private let submitter = OrderSubmitter.shared
     @State private var registeredDevicePublicId: String?
     @State private var registrationStatus: DeviceRegistrationStatus = .idle
     @State private var isRetrying = false
@@ -216,7 +217,10 @@ struct SettingsView: View {
                 logout()
             }
         } message: {
-            Text(LocalizedStringKey("settings.logout.confirmMessage"))
+            Text(verbatim: Self.logoutMessage(
+                hasUnresolvedOrder: submitter.unresolved != nil,
+                language: appState.locale.catalogLanguage
+            ))
         }
         .alert(LocalizedStringKey("settings.connection.changeBackendTitle"), isPresented: $showingBackendChangeAlert) {
             Button(LocalizedStringKey("backend.url.cancel"), role: .cancel) { showingBackendChangeAlert = false }
@@ -470,6 +474,18 @@ extension Bundle {
 
     func buildVersion(in language: CatalogLanguage = .en) -> String {
         return infoDictionary?["CFBundleVersion"] as? String ?? LocaleStrings.localized("common.unknown", in: language)
+    }
+}
+
+extension SettingsView {
+    /// The logout confirmation, with a warning when an order is still
+    /// unresolved in this session. Logout is never blocked: the record
+    /// stays on the device under this backend and account and shows
+    /// again on the next sign-in to them.
+    static func logoutMessage(hasUnresolvedOrder: Bool, language: CatalogLanguage) -> String {
+        let confirm = LocaleStrings.localized("settings.logout.confirmMessage", in: language)
+        guard hasUnresolvedOrder else { return confirm }
+        return confirm + "\n\n" + LocaleStrings.localized("settings.logout.pendingOrderWarning", in: language)
     }
 }
 

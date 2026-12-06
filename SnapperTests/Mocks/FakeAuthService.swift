@@ -101,6 +101,10 @@ actor FakeAuthService: AuthRefreshing {
     /// Pins passed to ``logoutIfCurrent(_:)``.
     var logoutPins: [SessionPin] = []
 
+    func setCurrentPin(_ pin: SessionPin) {
+        currentPin = pin
+    }
+
     func setSessionIsCurrent(_ current: Bool) {
         sessionIsCurrent = current
     }
@@ -136,6 +140,39 @@ actor FakeAuthService: AuthRefreshing {
 
     func requestContext(for target: RequestTarget) async -> RequestContext {
         RequestContext(pin: pinBox.pin, baseURL: target.clientBaseURL(), target: target)
+    }
+
+    /// The signed-in user's public ID ``createContext`` checks against.
+    var currentIdentity: String?
+
+    func setCurrentIdentity(_ identity: String?) {
+        currentIdentity = identity
+    }
+
+    /// Identities passed to ``createContext(for:ifCurrent:identity:scope:)``.
+    var createContextIdentities: [String] = []
+
+    /// The scope the signed-in user holds; `nil` accepts any scope.
+    var heldScope: PendingOrderRecord.Scope?
+
+    func setHeldScope(_ scope: PendingOrderRecord.Scope?) {
+        heldScope = scope
+    }
+
+    private static func same(_ lhs: PendingOrderRecord.Scope, _ rhs: PendingOrderRecord.Scope) -> Bool {
+        lhs.username == rhs.username && lhs.delegate == rhs.delegate && lhs.desk == rhs.desk
+            && lhs.wallet == rhs.wallet && lhs.permissions.sorted() == rhs.permissions.sorted()
+    }
+
+    func createContext(
+        for target: RequestTarget,
+        ifCurrent pin: SessionPin,
+        identity: String,
+        scope: PendingOrderRecord.Scope
+    ) async -> RequestContext? {
+        createContextIdentities.append(identity)
+        guard currentIdentity == identity, heldScope.map({ Self.same($0, scope) }) ?? true else { return nil }
+        return await replayContext(for: target, ifCurrent: pin)
     }
 
     func replayContext(for target: RequestTarget, ifCurrent pin: SessionPin) async -> RequestContext? {
