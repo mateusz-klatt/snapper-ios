@@ -92,7 +92,8 @@ final class AiReviewsViewModelTests: XCTestCase {
             deadline: Self.baseTimestamp.addingTimeInterval(3600),
             fanoutAfter: Self.baseTimestamp,
             instrument: instrument,
-            signalEnvelope: nil
+            signalEnvelope: nil,
+            canDecide: true
         )
     }
 
