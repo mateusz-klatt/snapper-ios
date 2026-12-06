@@ -6,6 +6,14 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Home shows the AI Reviews card only when the screen has something to
+  show: the decision history (`read:ai_reviews`), or the pending inbox of an
+  AI delegate that can decide on reviews (`read:signals` and
+  `submit:ai_review_decision`). A signed-in user who can decide but is not a
+  delegate no longer opens an empty screen. This matches Android (#261).
+
 ## [4.0.2] — 2026-12-05
 
 ### Fixed

@@ -340,6 +340,24 @@ final class AiReviewsViewModel {
         return canReadSignals
     }
 
+    /// Home and navigation entry predicate for the AI Reviews screen, kept
+    /// pure so the contract test pins it directly.
+    ///
+    /// The screen opens only when at least one of its surfaces can render:
+    /// the decision audit list (``read:ai_reviews``), or the delegate
+    /// pending inbox together with the permission to decide on it. Mirrors
+    /// Android's ``Capabilities.allows(Surface.AI_REVIEWS)``.
+    static func showsEntry(
+        canReadAudit: Bool,
+        delegatePublicId: String?,
+        canReadSignals: Bool,
+        canSubmitDecision: Bool
+    ) -> Bool {
+        if canReadAudit { return true }
+        return canSubmitDecision
+            && showsPendingInbox(delegatePublicId: delegatePublicId, canReadSignals: canReadSignals)
+    }
+
     /// The single serialized reload entry point. Every reload path funnels
     /// through here; the caller awaits until a fetch that began at or after
     /// its request has committed. Concurrent callers coalesce onto one
