@@ -15,6 +15,10 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Calculation history card lists the execution-history status, the calculation
   version, mark source and as-of time, the window, the FX rate sources and,
   behind a disclosure, any executions an operator corrected (#262).
+- Each venue account card has a collapsible Provenance footer, as on Android.
+  It shows the valuation status, the balance and position observation status
+  with their source observation, the reconciliation and evaluation status,
+  and the numeric source of each balance (#263).
 
 ### Changed
 
@@ -32,6 +36,10 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and grey "Offline" when the app is disconnected or the market data is not
   permitted. Heartbeats and order events do not count. The "Connected" badge
   on Home is unchanged. This matches Android (#260).
+- Venue balances show the exact decimal the venue reported when the server
+  sends one, instead of a rounded number. A malformed exact value, or one too
+  long or too precise to show digit for digit, shows as N/A rather than a
+  rounded number (#263).
 
 ### Fixed
 
