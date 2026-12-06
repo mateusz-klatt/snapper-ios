@@ -80,6 +80,26 @@ class WebSocketManager: ObservableObject {
     /// Queued subscriptions made while not `.connected`; cleared after the
     /// first replay (then their topics live in `subscribedTopics`).
     private var pendingSubscriptions: Set<String> = []
+    /// Requested topics the server denied in its latest subscribe
+    /// acknowledgement for them. A denial holds across reconnects,
+    /// while the replay keeps asking for the topic, until a later
+    /// acknowledgement accepts it, the topic is unsubscribed, or
+    /// ``disconnect()`` stops the client. Never changes what the
+    /// replay sends.
+    ///
+    /// Every real change publishes ``objectWillChange`` before the
+    /// write. A denial or an accepting acknowledgement can arrive on a
+    /// socket that stays up, with no connection change and no market
+    /// frame; views that hold the manager as an environment object,
+    /// such as ``MarketDataView``, must still re-evaluate the inputs
+    /// behind the Market dot.
+    private var deniedTopics: Set<String> = [] {
+        willSet {
+            if newValue != deniedTopics {
+                objectWillChange.send()
+            }
+        }
+    }
 
     enum ConnectionState: Equatable {
         case disconnected
@@ -167,6 +187,7 @@ class WebSocketManager: ObservableObject {
         webSocketTask = nil
         subscribedTopics.removeAll()
         pendingSubscriptions.removeAll()
+        deniedTopics.removeAll()
         connectionState = .disconnected
     }
 
@@ -217,6 +238,7 @@ class WebSocketManager: ObservableObject {
         topics.forEach {
             pendingSubscriptions.remove($0)
             subscribedTopics.remove($0)
+            deniedTopics.remove($0)
         }
         if case .connected = connectionState {
             sendEnvelope(["type": "unsubscribe", "topics": topics], counter: .control)
@@ -248,15 +270,44 @@ class WebSocketManager: ObservableObject {
     /// dropped — the server's permission authorization remains the
     /// single source of truth.
     private func replayPendingSubscriptions() {
-        let allowed = Set(availableTopics)
         let merged = subscribedTopics.union(pendingSubscriptions)
-        let filtered = merged.filter { topic in
-            allowed.contains(topic) || allowed.contains(where: { topic.hasPrefix($0) })
-        }
+        let filtered = merged.filter { isPermitted($0) }
         subscribedTopics = filtered
+        deniedTopics.formIntersection(filtered)
         pendingSubscriptions.removeAll()
         guard !filtered.isEmpty else { return }
         sendEnvelope(["type": "subscribe", "topics": Array(filtered)], counter: .control)
+    }
+
+    /// Whether the session's server-shipped ``availableTopics`` permit
+    /// ``topic``: an exact match, or a registry root that prefixes it.
+    /// The same roots-or-prefix rule the replay filter applies.
+    func isPermitted(_ topic: String) -> Bool {
+        availableTopics.contains(topic) || availableTopics.contains(where: { topic.hasPrefix($0) })
+    }
+
+    /// Whether every topic in ``topics`` is in the confirmed
+    /// subscription set and not denied by the server's latest
+    /// subscribe acknowledgement. Queued subscriptions made while not
+    /// ``.connected`` do not count until the next replay confirms them.
+    func isSubscribed(to topics: [String]) -> Bool {
+        topics.allSatisfy { subscribedTopics.contains($0) && !deniedTopics.contains($0) }
+    }
+
+    /// Whether the server denied every topic in ``topics``, which must
+    /// not be empty. Holds through reconnect retries until a later
+    /// acknowledgement accepts at least one of them, or they are
+    /// unsubscribed, or ``disconnect()`` runs. Mirrors Android's
+    /// all-topics denial in ``LiveConnection``.
+    func isDenied(_ topics: [String]) -> Bool {
+        !topics.isEmpty && topics.allSatisfy { deniedTopics.contains($0) }
+    }
+
+    /// Whether a backoff reconnect is scheduled after a dropped
+    /// socket. False after ``disconnect()``, an auth failure, or once
+    /// repeated redirect refusals stop the reconnect loop.
+    var isReconnectScheduled: Bool {
+        shouldReconnect && reconnectWorkItem != nil
     }
 
     /// iOS-side preferred default topics. Intersected with the
@@ -374,6 +425,9 @@ class WebSocketManager: ObservableObject {
         case "pong":
             break
 
+        case "subscription_success":
+            applySubscriptionResult(data: data)
+
         default:
             dispatchTypedFrame(type: type, data: data)
         }
@@ -426,6 +480,38 @@ class WebSocketManager: ObservableObject {
         subscribeToServerAllowedDefaults()
         startPingTimer()
         scheduleProactiveTokenRefresh()
+    }
+
+    /// Apply the server's subscribe acknowledgement.
+    ///
+    /// The backend sends ``subscription_success`` for every subscribe
+    /// request, with ``status`` ``subscribed``, ``partial``,
+    /// ``denied`` or ``no_topics``: ``topics`` holds the accepted
+    /// topics and ``denied_topics`` the ones the session may not read.
+    /// Accepted topics drop any earlier denial. Denied topics are
+    /// recorded only while still in the confirmed subscription set,
+    /// so an acknowledgement that arrives after an unsubscribe cannot
+    /// resurrect a denial. Unsubscribe acknowledgements change
+    /// nothing, and ``subscribedTopics`` stays as it is so the replay
+    /// keeps asking for denied topics on the next reconnect.
+    ///
+    /// Acknowledgements carry no request id. One still in flight for a
+    /// subscription that was just replaced, for example by a timeframe
+    /// change that resubscribes the same tick topic, is applied to the
+    /// topics it shares with the new subscription; the newer
+    /// acknowledgement then overrides it.
+    private func applySubscriptionResult(data: Data) {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom(SnapperJSON.decodeFractionalOrPlainISO8601)
+        guard let result = try? decoder.decode(WSSubscriptionSuccessResponse.self, from: data) else {
+            logger.warning("WS subscription_success frame decode failed (\(data.count) bytes)")
+            return
+        }
+        guard result.action == WSSubscriptionSuccessResponseAction.subscribe.rawValue else { return }
+        let accepted = Set(result.topics)
+        deniedTopics.subtract(accepted)
+        let denied = Set(result.deniedTopics ?? []).subtracting(accepted).intersection(subscribedTopics)
+        deniedTopics.formUnion(denied)
     }
 
     /// Schedule proactive reauth at 80% of the ws_token TTL.
