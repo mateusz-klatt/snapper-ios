@@ -25,9 +25,10 @@ import XCTest
 ///   `read:ai_reviews` and is scoped by operator membership, NOT by the
 ///   delegate identity.
 ///
-/// The screen-entry requirement is separate from all three: it is the
-/// generated `anyPermission([readAiReviews, submitAiReviewDecision])`,
-/// which merely decides whether the screen opens at all.
+/// The screen-entry gate starts from the generated
+/// `anyPermission([readAiReviews, submitAiReviewDecision])` and narrows it
+/// to the surfaces that can render: the audit list, or the delegate inbox
+/// with decision rights. This matches Android's `Capabilities`.
 @MainActor
 final class AiReviewPermissionContractTests: XCTestCase {
 
@@ -106,6 +107,10 @@ final class AiReviewPermissionContractTests: XCTestCase {
             "an empty identity is not an identity"
         )
         XCTAssertFalse(
+            AiReviewsViewModel.showsPendingInbox(delegatePublicId: " \n", canReadSignals: true),
+            "a blank identity is not an identity, matching Android's isNullOrBlank"
+        )
+        XCTAssertFalse(
             AiReviewsViewModel.showsPendingInbox(delegatePublicId: nil, canReadSignals: false)
         )
     }
@@ -170,23 +175,80 @@ final class AiReviewPermissionContractTests: XCTestCase {
         XCTAssertEqual(Set(permissions), Set([.readAiReviews, .submitAiReviewDecision]))
     }
 
-    /// Entry-gate behavior end to end: each of the two permissions opens
-    /// the screen on its own, neither is implied by the other, and the
-    /// gate is independent of whether the session is a delegate.
-    func testEntryGateAdmitsEitherPermissionIndependentlyOfDelegateIdentity() {
-        let authService = AuthService(session: .shared)
-
-        for permission in [Permission.readAiReviews, .submitAiReviewDecision] {
-            authService.currentUser = Self.makeUser(
-                role: .viewer,
-                delegatePublicId: nil,
-                effectivePermissions: [permission]
-            )
-            XCTAssertTrue(
-                authService.canAccess("ai-reviews"),
-                "\(permission.rawValue) alone must open the screen"
+    /// The pure entry predicate: the audit permission opens the screen on
+    /// its own; otherwise the session needs the delegate inbox (identity
+    /// plus `read:signals`) AND `submit:ai_review_decision`.
+    func testShowsEntryTruthTable() {
+        let cases: [(audit: Bool, delegate: String?, signals: Bool, submit: Bool, expected: Bool)] = [
+            (true, nil, false, false, true),
+            (true, "delegate-1", true, true, true),
+            (false, "delegate-1", true, true, true),
+            (false, nil, true, true, false),
+            (false, "", true, true, false),
+            (false, "   ", true, true, false),
+            (false, "delegate-1", false, true, false),
+            (false, "delegate-1", true, false, false),
+            (false, nil, false, true, false),
+            (false, nil, false, false, false),
+        ]
+        for row in cases {
+            XCTAssertEqual(
+                AiReviewsViewModel.showsEntry(
+                    canReadAudit: row.audit,
+                    delegatePublicId: row.delegate,
+                    canReadSignals: row.signals,
+                    canSubmitDecision: row.submit
+                ),
+                row.expected,
+                "audit=\(row.audit) delegate=\(row.delegate ?? "nil") signals=\(row.signals) submit=\(row.submit)"
             )
         }
+    }
+
+    /// Entry-gate behavior end to end through `AuthService.canAccess`.
+    func testEntryGateFollowsServerPermissionsAndDelegateIdentity() {
+        let authService = AuthService(session: .shared)
+
+        authService.currentUser = Self.makeUser(
+            role: .viewer,
+            delegatePublicId: nil,
+            effectivePermissions: [.readAiReviews]
+        )
+        XCTAssertTrue(authService.canAccess("ai-reviews"), "read:ai_reviews alone opens the audit list")
+
+        authService.currentUser = Self.makeUser(
+            role: .aiReviewer,
+            delegatePublicId: nil,
+            effectivePermissions: [.submitAiReviewDecision, .readSignals]
+        )
+        XCTAssertFalse(
+            authService.canAccess("ai-reviews"),
+            "a non-delegate with decision rights has no surface to render"
+        )
+
+        authService.currentUser = Self.makeUser(
+            role: .aiDelegate,
+            delegatePublicId: "delegate-1",
+            effectivePermissions: [.submitAiReviewDecision, .readSignals]
+        )
+        XCTAssertTrue(authService.canAccess("ai-reviews"), "a delegate with inbox and decision rights opens the inbox")
+
+        authService.currentUser = Self.makeUser(
+            role: .aiDelegate,
+            delegatePublicId: "delegate-1",
+            effectivePermissions: [.submitAiReviewDecision]
+        )
+        XCTAssertFalse(
+            authService.canAccess("ai-reviews"),
+            "a delegate without read:signals cannot load the inbox"
+        )
+
+        authService.currentUser = Self.makeUser(
+            role: .aiDelegate,
+            delegatePublicId: "",
+            effectivePermissions: [.submitAiReviewDecision, .readSignals]
+        )
+        XCTAssertFalse(authService.canAccess("ai-reviews"), "an empty delegate identity is no delegate")
 
         authService.currentUser = Self.makeUser(
             role: .aiDelegate,
@@ -197,6 +259,13 @@ final class AiReviewPermissionContractTests: XCTestCase {
             authService.canAccess("ai-reviews"),
             "being a delegate does not by itself satisfy the entry requirement"
         )
+
+        authService.currentUser = Self.makeUser(
+            role: .admin,
+            delegatePublicId: nil,
+            effectivePermissions: []
+        )
+        XCTAssertFalse(authService.canAccess("ai-reviews"), "the role never gates; only effective permissions do")
     }
 
     private static func makeUser(

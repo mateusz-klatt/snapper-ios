@@ -245,14 +245,11 @@ final class AuthServiceTests: XCTestCase {
         XCTAssertFalse(authService.canAccess("ai-integration"))
     }
 
-    /// The AI-review screen now hosts BOTH the read-only decision audit
-    /// list and the delegate pending inbox, so its entry gate is exactly
-    /// the generated any-of requirement — ``read:ai_reviews`` OR
-    /// ``submit:ai_review_decision``. A submit-only delegate is the very
-    /// principal the inbox exists for and must be able to open the
-    /// screen; which surface renders is decided per-session by
-    /// ``AiReviewsViewModel``.
-    func testCanAccessAiReviewUsesGeneratedAnyPermissionSemantics() {
+    /// The AI-review entry gate opens only when a surface can render:
+    /// ``read:ai_reviews`` for the audit list, or a delegate identity with
+    /// ``read:signals`` and ``submit:ai_review_decision`` for the pending
+    /// inbox. Full truth table: ``AiReviewPermissionContractTests``.
+    func testCanAccessAiReviewRequiresARenderableSurface() {
         authService.currentUser = makeUser(
             role: .viewer,
             effectivePermissions: [.readAiReviews]
@@ -261,18 +258,22 @@ final class AuthServiceTests: XCTestCase {
 
         authService.currentUser = makeUser(
             role: .aiDelegate,
-            effectivePermissions: [.submitAiReviewDecision]
+            effectivePermissions: [.submitAiReviewDecision, .readSignals],
+            delegatePublicId: "delegate-1"
         )
         XCTAssertTrue(
             authService.canAccess("ai-reviews"),
-            "a pure aiDelegate must reach the inbox it is the audience for"
+            "a delegate must reach the inbox it is the audience for"
         )
 
         authService.currentUser = makeUser(
             role: .aiDelegate,
-            effectivePermissions: [.readAiReviews, .submitAiReviewDecision]
+            effectivePermissions: [.submitAiReviewDecision]
         )
-        XCTAssertTrue(authService.canAccess("ai-reviews"))
+        XCTAssertFalse(
+            authService.canAccess("ai-reviews"),
+            "decision rights without a delegate inbox have nothing to show"
+        )
 
         authService.currentUser = makeUser(
             role: .aiResearcher,
@@ -316,7 +317,8 @@ final class AuthServiceTests: XCTestCase {
     private func makeUser(
         role: UserRole,
         activeWalletPublicId: String? = nil,
-        effectivePermissions: [Permission]? = []
+        effectivePermissions: [Permission]? = [],
+        delegatePublicId: String? = nil
     ) -> UserProfile {
         UserProfile(
             type: nil,
@@ -335,7 +337,7 @@ final class AuthServiceTests: XCTestCase {
             activeWalletPublicId: activeWalletPublicId,
             defaultLanguage: nil,
             effectivePermissions: effectivePermissions,
-            delegatePublicId: nil
+            delegatePublicId: delegatePublicId
         )
     }
 
