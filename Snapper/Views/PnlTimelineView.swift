@@ -716,7 +716,7 @@ struct PnlEquitySection: View {
     }
 
     private func money(_ value: Double) -> String {
-        return value.formattedDecimal(in: appState.locale, fractionDigits: 2)
+        return value.formattedStock(in: appState.locale)
     }
 
     private func percent(_ value: Double) -> String {

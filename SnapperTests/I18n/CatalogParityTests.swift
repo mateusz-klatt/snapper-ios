@@ -353,8 +353,9 @@ final class CatalogParityTests: XCTestCase {
         scanner.charactersToBeSkipped = nil
         while !scanner.isAtEnd {
             if scanner.scanString("%") != nil {
+                let position = scanner.scanCharacters(from: CharacterSet(charactersIn: "0123456789$")) ?? ""
                 if let token = scanner.scanCharacters(from: CharacterSet(charactersIn: "@dliouxefgs")) {
-                    hits.append("%" + token)
+                    hits.append("%" + position + token)
                 }
             } else {
                 _ = scanner.scanCharacter()

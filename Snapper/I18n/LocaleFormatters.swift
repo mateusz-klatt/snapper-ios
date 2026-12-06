@@ -117,6 +117,19 @@ extension Double {
         return formatter.string(from: NSNumber(value: self)) ?? "0%"
     }
 
+    /// Unsigned stock rendering for timeline balances (equity, cash,
+    /// position value). Keeps 2 to 8 fraction digits like
+    /// ``formattedSignedPnl``, so a non-zero sub-cent value such as
+    /// ``0.004`` stays visible instead of rounding to a proven-looking
+    /// ``0.00``. Digits stay Western; separators follow the locale.
+    func formattedStock(in locale: AppLocale) -> String {
+        return self.formatted(
+            .number
+                .precision(.fractionLength(2...8))
+                .locale(locale.westernDigitsLocale)
+        )
+    }
+
     /// Signed P&L rendering for the timeline attribution / contribution
     /// tables. Mirrors the web ``Intl.NumberFormat`` config
     /// (``signDisplay: 'exceptZero'``, ``minimumFractionDigits: 2``,
