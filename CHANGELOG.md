@@ -15,6 +15,13 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   delegate no longer opens a screen that can only show a load error, and Home
   no longer fetches the pending count for a card it does not show. This
   matches Android (#261).
+- The "Live" dot on the Market screen now shows the state of the market data
+  stream for the selected instrument, instead of only whether the chart loaded.
+  It is green "Live" while candles or ticks arrive, orange "Stale" after 30
+  seconds without one, orange "Reconnecting" while the connection is retried,
+  and grey "Offline" when the app is disconnected or the market data is not
+  permitted. Heartbeats and order events do not count. The "Connected" badge
+  on Home is unchanged. This matches Android (#260).
 
 ## [4.0.2] — 2026-12-05
 
