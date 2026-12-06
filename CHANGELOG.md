@@ -33,6 +33,14 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   permitted. Heartbeats and order events do not count. The "Connected" badge
   on Home is unchanged. This matches Android (#260).
 
+### Fixed
+
+- An AI delegate without the `read:ai_reviews` permission no longer sees an
+  error on AI Reviews. The screen no longer loads the decision history for
+  them and shows only the Pending inbox, without the Pending/Decisions picker.
+  Users with `read:ai_reviews` still see the decision history. This matches
+  Android (#283).
+
 ## [4.0.2] — 2026-12-05
 
 ### Fixed
