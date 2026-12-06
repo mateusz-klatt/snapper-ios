@@ -565,6 +565,65 @@ extension WalletPickerViewModelTests {
         XCTAssertEqual(appState.committedWalletPublicId, "p-b")
     }
 
+    /// Three pickers target the same wallet. A owns the first flight, B
+    /// joins it, and that flight fails. The flight itself rolls the
+    /// selection back once, as soon as the request returns, and frees its
+    /// slot. C then retries the same wallet: it starts a new request
+    /// instead of joining the finished flight. A and B, the waiters of the
+    /// failed flight, are awaited only after C's request has started, and
+    /// they must not clear the selection that C's newer flight is scoping.
+    func testDelayedWaiterOfFailedFlightCannotClearNewerRetrySelection() async {
+        let wallets = [makeWallet(publicId: "p-x")]
+        mockAPI.fetchWalletsHandler = { wallets }
+        let appState = self.appState!
+        let scoper = FakeWalletScoper()
+        scoper.result = false
+        let firstFlight = ScopeLatch()
+        scoper.hold = { await firstFlight.hold() }
+        let pickerA = makeViewModel()
+        let pickerB = makeViewModel()
+        let pickerC = makeViewModel()
+
+        let taskA = Task { await pickerA.loadAndScope(using: scoper) }
+        await firstFlight.waitUntilStarted()
+        let taskB = Task { await pickerB.loadAndScope(using: scoper) }
+        for _ in 0..<50 {
+            await Task.yield()
+        }
+        XCTAssertEqual(scoper.requestedWalletIds, ["p-x"], "B joins A's flight instead of sending its own request")
+
+        let secondFlight = ScopeLatch()
+        scoper.onSelect = { _ in
+            scoper.result = true
+            scoper.hold = { await secondFlight.hold() }
+        }
+        firstFlight.open()
+        for _ in 0..<50 where appState.selectedWalletPublicId != nil {
+            await Task.yield()
+        }
+        XCTAssertNil(appState.selectedWalletPublicId, "The failed flight rolls back once, when it returns")
+
+        let taskC = Task { await pickerC.loadAndScope(using: scoper) }
+        await secondFlight.waitUntilStarted()
+        XCTAssertEqual(scoper.requestedWalletIds, ["p-x", "p-x"], "The retry starts a new request")
+        XCTAssertEqual(appState.selectedWalletPublicId, "p-x")
+
+        await taskA.value
+        await taskB.value
+        XCTAssertEqual(
+            appState.selectedWalletPublicId,
+            "p-x",
+            "A late waiter of the failed flight must not clear the newer retry's selection"
+        )
+
+        secondFlight.open()
+        await taskC.value
+        XCTAssertEqual(appState.selectedWalletPublicId, "p-x")
+        XCTAssertEqual(userDefaults.string(forKey: "selected_wallet_public_id"), "p-x")
+        XCTAssertEqual(appState.committedWalletPublicId, "p-x")
+        XCTAssertEqual(scoper.scopedWalletId, "p-x")
+    }
+
     /// A rejected wallet is never auto-selected or sent, even when a
     /// later list response still contains it.
     func testRejectedWalletIsNeitherCachedNorScoped() async {
