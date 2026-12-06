@@ -8,6 +8,25 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The Orders tab has the wallet picker in its toolbar, as Positions does, so
+  the wallet can be switched from Orders and the order list follows the
+  selected wallet. This matches Android. A wallet that is no longer visible is
+  never sent to the backend (#243).
+
+### Fixed
+
+- A failed automatic wallet scope is rolled back once, when its request
+  returns. A wallet picker that finishes waiting late no longer clears the
+  selection while a newer attempt for the same wallet is running, and a retry
+  always sends a new request (#247).
+- Opening the alert override editor no longer replaces a wallet list that the
+  wallet picker loaded in the meantime, so the P&L chart no longer stays on its
+  spinner after the data has arrived (#247).
+
+## [4.0.3] — 2026-12-07
+
+### Added
+
 - The P&L timeline shows two more sections that Android already had. An Equity
   card lists the latest equity, cash and position value, the current and
   deepest drawdown, how many minutes were sampled, and notes on how to read
@@ -15,6 +34,10 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Calculation history card lists the execution-history status, the calculation
   version, mark source and as-of time, the window, the FX rate sources and,
   behind a disclosure, any executions an operator corrected (#262).
+- Each venue account card has a collapsible Provenance footer, as on Android.
+  It shows the valuation status, the balance and position observation status
+  with their source observation, the reconciliation and evaluation status,
+  and the numeric source of each balance (#263).
 
 ### Changed
 
@@ -32,6 +55,10 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and grey "Offline" when the app is disconnected or the market data is not
   permitted. Heartbeats and order events do not count. The "Connected" badge
   on Home is unchanged. This matches Android (#260).
+- Venue balances show the exact decimal the venue reported when the server
+  sends one, instead of a rounded number. A malformed exact value, or one too
+  long or too precise to show digit for digit, shows as N/A rather than a
+  rounded number (#263).
 
 ### Fixed
 
@@ -58,13 +85,20 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   them and shows only the Pending inbox, without the Pending/Decisions picker.
   Users with `read:ai_reviews` still see the decision history. This matches
   Android (#283).
-- A failed automatic wallet scope is rolled back once, when its request
-  returns. A wallet picker that finishes waiting late no longer clears the
-  selection while a newer attempt for the same wallet is running, and a retry
-  always sends a new request (#247).
-- Opening the alert override editor no longer replaces a wallet list that the
-  wallet picker loaded in the meantime, so the P&L chart no longer stays on its
-  spinner after the data has arrived (#247).
+- A token refresh that fails because the device is offline, the request
+  times out, the backend is throttling or returns a server error no longer
+  signs the user out. The live connection reconnects with backoff and REST
+  calls fail with a network error instead. Only a session the backend
+  actually rejects ends the session (#271).
+- A live connection whose handshake missed the server's deadline reconnects
+  instead of signing the user out, and a token that arrives late is used for
+  the next handshake so the reconnect cannot time out the same way (#271).
+- The first live connection after a cold-start restore reuses the token the
+  restore just received instead of rotating the session again (#271).
+- Signing in refreshes the session once instead of twice. The first live
+  connection after sign-in scopes the session to the saved wallet, so the
+  wallet picker no longer refreshes it again, and a wallet scope that finishes
+  before the connection hands its token to it (#267).
 
 ## [4.0.2] — 2026-12-05
 
@@ -1110,7 +1144,8 @@ v0.2.0 backlog: CSRF header on iOS mutating REST requests,
 public-side type regeneration script, fork-PR Sonar handling, and
 the SwiftUI coverage story.
 
-[Unreleased]: https://github.com/mateusz-klatt/snapper-ios/compare/v4.0.2.34...HEAD
+[Unreleased]: https://github.com/mateusz-klatt/snapper-ios/compare/v4.0.3.35...HEAD
+[4.0.3]: https://github.com/mateusz-klatt/snapper-ios/releases/tag/v4.0.3.35
 [4.0.2]: https://github.com/mateusz-klatt/snapper-ios/releases/tag/v4.0.2.34
 [4.0.1]: https://github.com/mateusz-klatt/snapper-ios/releases/tag/v4.0.1.33
 [4.0.0]: https://github.com/mateusz-klatt/snapper-ios/releases/tag/v4.0.0.32

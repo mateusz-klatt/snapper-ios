@@ -19,7 +19,9 @@ import SwiftUI
 /// `AppState.selectedWalletPublicId` whenever a wallet is picked.
 /// Rows whose `walletPublicId` is `nil` (legacy / system rows
 /// without an owner) pass through so the UI never silently drops
-/// data.
+/// data. The toolbar carries the shared ``WalletPicker``, so the
+/// user can switch the wallet from Orders as on Positions; the picker
+/// only ever scopes the backend to a wallet in the visible list.
 struct OrdersView: View {
 
     @Environment(AppState.self) private var appState
@@ -124,6 +126,9 @@ struct OrdersView: View {
             }
             .navigationTitle(LocalizedStringKey("orders.navTitle"))
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    WalletPicker()
+                }
                 if authService.hasPermission(.createOrders) {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
@@ -138,7 +143,7 @@ struct OrdersView: View {
         }
         .task(id: appState.selectedWalletPublicId) {
             if viewModel == nil {
-                viewModel = OrdersViewModel(appState: appState)
+                viewModel = OrdersViewModel(api: appState.apiClient, appState: appState)
             }
             await viewModel?.load()
 

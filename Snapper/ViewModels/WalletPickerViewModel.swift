@@ -124,6 +124,22 @@ final class WalletPickerViewModel {
         _ = await appState.scopeAutomatically(to: publicId, using: scoper)
     }
 
+    /// Manual pick from the picker menu. The backend scope is asked
+    /// first, and the selection is applied (and recorded as committed)
+    /// only after the backend confirms it. A wallet that is not in the
+    /// visible list (for example one evicted after the menu rendered)
+    /// is never sent as a hint. A refused or failed scope leaves both
+    /// the selection and the committed scope unchanged.
+    @discardableResult
+    func pickWallet(_ publicId: String, using scoper: WalletScopeSelecting) async -> Bool {
+        guard appState.availableWallets.contains(where: { $0.publicId == publicId }) else {
+            return false
+        }
+        guard await scoper.selectActiveWallet(publicId) else { return false }
+        selectWallet(publicId)
+        return true
+    }
+
     /// Apply a selection the backend scope confirmed (manual pick), or
     /// clear the shared selection, so other tabs re-scope on the next
     /// render. A manual pick also ends a Check Orders wallet scope, so
