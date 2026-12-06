@@ -16,6 +16,14 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   permitted. Heartbeats and order events do not count. The "Connected" badge
   on Home is unchanged. This matches Android (#260).
 
+### Fixed
+
+- When the server refuses the market data for the selected instrument, the
+  Market dot now shows grey "Offline" instead of orange "Reconnecting". It
+  stays "Offline" while the app retries the connection, until the server
+  accepts the market data again or you pick another instrument. A dropped
+  connection still shows "Reconnecting". This matches Android (#281).
+
 ## [4.0.2] — 2026-12-05
 
 ### Fixed

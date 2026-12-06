@@ -638,6 +638,7 @@ final class MarketDataViewModel {
             hasSelection: manager != nil && !topics.isEmpty,
             topicsSubscribed: manager?.isSubscribed(to: topics) ?? false,
             topicsPermitted: topics.allSatisfy { manager?.isPermitted($0) ?? false },
+            topicsDenied: manager?.isDenied(topics) ?? false,
             subscribedAt: streamLiveness.subscribedAt,
             lastFrameAt: streamLiveness.lastFrameAt
         )

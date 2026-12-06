@@ -87,6 +87,90 @@ final class MarketDataViewModelStreamTests: XCTestCase {
         XCTAssertEqual(state(of: viewModel), .disconnected)
     }
 
+    /// The server denies both market topics: grey Offline, not orange
+    /// Reconnecting, on the open socket, through the dropped socket's
+    /// scheduled retry, the next attempt and its replay. A later
+    /// acknowledgement that accepts them recovers: Reconnecting, then
+    /// Live on the first frame.
+    func testAllDeniedMarketTopicsAreOfflineThroughRetriesUntilAckRecovers() async {
+        let viewModel = MarketDataViewModel(api: mockAPI, webSocketManager: manager)
+        await viewModel.start()
+        defer { viewModel.stop() }
+        manager.handleRawMessage(authComplete(availableTopics: ["market.", "system.heartbeats."]))
+        await waitUntil { viewModel.streamLiveness.subscribedAt != nil }
+        XCTAssertEqual(state(of: viewModel), .reconnecting)
+
+        manager.handleRawMessage(subscriptionAck(status: "denied", accepted: [], denied: marketTopics(viewModel)))
+        XCTAssertTrue(viewModel.streamInputs().topicsDenied)
+        XCTAssertEqual(state(of: viewModel), .disconnected)
+
+        manager.forceHandleDisconnectionForTesting()
+        XCTAssertTrue(manager.isReconnectScheduled)
+        XCTAssertEqual(state(of: viewModel), .disconnected, "A held denial is Offline, not Reconnecting")
+
+        manager.connect()
+        XCTAssertEqual(manager.connectionState, .connecting)
+        XCTAssertEqual(state(of: viewModel), .disconnected)
+
+        manager.handleRawMessage(authComplete(availableTopics: ["market.", "system.heartbeats."]))
+        await settle()
+        XCTAssertTrue(viewModel.streamInputs().topicsDenied)
+        XCTAssertEqual(state(of: viewModel), .disconnected, "Still Offline until an acknowledgement accepts a topic")
+
+        manager.handleRawMessage(subscriptionAck(status: "subscribed", accepted: marketTopics(viewModel), denied: []))
+        XCTAssertFalse(viewModel.streamInputs().topicsDenied)
+        XCTAssertEqual(state(of: viewModel), .reconnecting)
+
+        manager.handleRawMessage(tick(instrument: "BTC-USD", sequence: 1))
+        await waitUntil { viewModel.streamLiveness.lastFrameAt != nil }
+        XCTAssertEqual(state(of: viewModel), .live)
+    }
+
+    /// A partial denial is Offline on the open socket because only one
+    /// market topic is subscribed, but a plain drop afterwards is still
+    /// Reconnecting: it is not an all-topics denial.
+    func testPartialDenialIsOfflineButADropStillShowsReconnecting() async {
+        let viewModel = MarketDataViewModel(api: mockAPI, webSocketManager: manager)
+        await viewModel.start()
+        defer { viewModel.stop() }
+        manager.handleRawMessage(authComplete(availableTopics: ["market."]))
+        await waitUntil { viewModel.streamLiveness.subscribedAt != nil }
+        let topics = marketTopics(viewModel)
+
+        manager.handleRawMessage(subscriptionAck(status: "partial", accepted: [topics[1]], denied: [topics[0]]))
+        XCTAssertFalse(viewModel.streamInputs().topicsDenied)
+        XCTAssertFalse(viewModel.streamInputs().topicsSubscribed)
+        XCTAssertEqual(state(of: viewModel), .disconnected)
+
+        manager.forceHandleDisconnectionForTesting()
+        XCTAssertEqual(state(of: viewModel), .reconnecting)
+    }
+
+    /// A selection change unsubscribes the denied topics, so the new
+    /// selection starts without the denial; ``stop()`` clears it too.
+    func testSelectionChangeAndStopClearTheDenial() async {
+        let viewModel = MarketDataViewModel(api: mockAPI, webSocketManager: manager)
+        await viewModel.start()
+        defer { viewModel.stop() }
+        manager.handleRawMessage(authComplete(availableTopics: ["market."]))
+        await waitUntil { viewModel.streamLiveness.subscribedAt != nil }
+        let denied = marketTopics(viewModel)
+        manager.handleRawMessage(subscriptionAck(status: "denied", accepted: [], denied: denied))
+        XCTAssertEqual(state(of: viewModel), .disconnected)
+
+        await viewModel.selectTimeframe(.fifteenMinutes)
+        XCTAssertFalse(viewModel.streamInputs().topicsDenied)
+        XCTAssertFalse(manager.isDenied(denied))
+        XCTAssertEqual(state(of: viewModel), .reconnecting)
+
+        manager.handleRawMessage(subscriptionAck(status: "denied", accepted: [], denied: marketTopics(viewModel)))
+        XCTAssertEqual(state(of: viewModel), .disconnected)
+        let deniedAgain = marketTopics(viewModel)
+        viewModel.stop()
+        XCTAssertFalse(manager.isDenied(deniedAgain))
+        XCTAssertFalse(viewModel.streamInputs().topicsDenied)
+    }
+
     func testSelectionChangeStartsNewLivenessWindow() async {
         let viewModel = MarketDataViewModel(api: mockAPI, webSocketManager: manager)
         await viewModel.start()
@@ -172,6 +256,23 @@ final class MarketDataViewModelStreamTests: XCTestCase {
             "available_topics": availableTopics,
             "user_role": "operator",
             "ws_token_exp": "2099-01-01T00:00:00Z",
+        ]))
+    }
+
+    private func marketTopics(_ viewModel: MarketDataViewModel) -> [String] {
+        return [
+            MarketTopic.candle(exchange: "kraken", instrument: "BTC-USD", timeframe: viewModel.selectedTimeframe),
+            MarketTopic.tick(exchange: "kraken", instrument: "BTC-USD"),
+        ]
+    }
+
+    private func subscriptionAck(status: String, accepted: [String], denied: [String]) -> URLSessionWebSocketTask.Message {
+        return frame(envelope(type: "subscription_success", sequence: 2, extra: [
+            "action": "subscribe",
+            "status": status,
+            "topics": accepted,
+            "denied_topics": denied,
+            "active_subscriptions": accepted,
         ]))
     }
 
