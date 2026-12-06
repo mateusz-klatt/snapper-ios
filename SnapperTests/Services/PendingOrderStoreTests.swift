@@ -229,15 +229,15 @@ final class PendingOrderStoreTests: XCTestCase {
         _ = try await store.reserveIfEmpty(PendingOrderFixture.record())
         let otherUser = try XCTUnwrap(PendingOrderNamespace(baseURL: PendingOrderFixture.backendURL, identity: "user-0002"))
         let otherBackend = try XCTUnwrap(PendingOrderNamespace(baseURL: "https://other.example/api", identity: PendingOrderFixture.identity))
-        let sameOrigin = try XCTUnwrap(PendingOrderNamespace(baseURL: "HTTPS://Backend.Example:443/api/", identity: PendingOrderFixture.identity))
+        let otherPath = try XCTUnwrap(PendingOrderNamespace(baseURL: "https://backend.example/other", identity: PendingOrderFixture.identity))
 
         let userSlot = try await store.load(otherUser)
         let backendSlot = try await store.load(otherBackend)
-        let sameSlot = try await store.load(sameOrigin)
+        let pathSlot = try await store.load(otherPath)
 
         XCTAssertEqual(userSlot, .empty)
         XCTAssertEqual(backendSlot, .empty)
-        XCTAssertEqual(sameSlot, .record(PendingOrderFixture.record()), "Spellings of one origin share a slot.")
+        XCTAssertEqual(pathSlot, .empty, "Another path on the same origin is another backend.")
     }
 
     func testARecordCopiedIntoAnotherNamespaceIsUnreadable() async throws {
@@ -292,17 +292,64 @@ final class PendingOrderStoreTests: XCTestCase {
         }
     }
 
-    func testNamespaceKeyFileNameAndOrigins() throws {
+    func testNamespaceKeyFileNameAndNormalization() throws {
         let namespace = PendingOrderFixture.namespace
         let ipv6 = try XCTUnwrap(PendingOrderNamespace(baseURL: "http://[0:0:0:0:0:0:0:1]:8000/api", identity: "u"))
         let customPort = try XCTUnwrap(PendingOrderNamespace(baseURL: "https://backend.example:8443/api", identity: "u"))
+        let rootPath = try XCTUnwrap(PendingOrderNamespace(baseURL: "https://backend.example/", identity: "u"))
+        let queryAndFragment = try XCTUnwrap(PendingOrderNamespace(baseURL: "https://backend.example/api?x=1#top", identity: "u"))
 
-        XCTAssertEqual(namespace.key, "https://backend.example|user-0001")
+        XCTAssertEqual(namespace.key, "https://backend.example/api|user-0001")
         XCTAssertEqual(namespace.fileName, "pending-create-v1-\(PendingOrderDigest.sha256Hex(Data(namespace.key.utf8))).bin")
-        XCTAssertEqual(ipv6.backend, "http://[::1]:8000")
-        XCTAssertEqual(customPort.backend, "https://backend.example:8443")
+        XCTAssertEqual(ipv6.backend, "http://[::1]:8000/api")
+        XCTAssertEqual(customPort.backend, "https://backend.example:8443/api")
+        XCTAssertEqual(rootPath.backend, "https://backend.example")
+        XCTAssertEqual(queryAndFragment.backend, "https://backend.example/api")
         XCTAssertNil(PendingOrderNamespace(baseURL: PendingOrderFixture.backendURL, identity: ""))
         XCTAssertNil(PendingOrderNamespace(baseURL: "/relative/only", identity: "u"))
+    }
+
+    func testTwoBackendsOnOneOriginGetDifferentSlots() async throws {
+        let first = try XCTUnwrap(PendingOrderNamespace(baseURL: "https://backend.example/team-a", identity: "u"))
+        let second = try XCTUnwrap(PendingOrderNamespace(baseURL: "https://backend.example/team-b", identity: "u"))
+        let firstRecord = PendingOrderFixture.record(namespace: first)
+        let secondRecord = PendingOrderFixture.record(namespace: second)
+        let store = PendingOrderStore(root: root)
+
+        _ = try await store.reserveIfEmpty(firstRecord)
+        let secondReserved = try await store.reserveIfEmpty(secondRecord)
+        let firstSlot = try await store.load(first)
+        let secondSlot = try await store.load(second)
+
+        XCTAssertNotEqual(first.fileName, second.fileName)
+        XCTAssertNotEqual(
+            PendingOrderFiles.binding(namespace: first, record: firstRecord),
+            PendingOrderFiles.binding(namespace: second, record: secondRecord)
+        )
+        XCTAssertTrue(secondReserved, "Another path on the same origin is another backend with its own slot.")
+        XCTAssertEqual(firstSlot, .record(firstRecord))
+        XCTAssertEqual(secondSlot, .record(secondRecord))
+    }
+
+    func testEquivalentSpellingsShareOneSlot() async throws {
+        let store = PendingOrderStore(root: root)
+        let record = PendingOrderFixture.record()
+        _ = try await store.reserveIfEmpty(record)
+        let spellings = [
+            "https://BACKEND.example/api",
+            "HTTPS://backend.example:443/api",
+            "https://backend.example/api/",
+            "https://Backend.Example:443/api/",
+        ]
+
+        for spelling in spellings {
+            let namespace = try XCTUnwrap(PendingOrderNamespace(baseURL: spelling, identity: PendingOrderFixture.identity))
+            let slot = try await store.load(namespace)
+
+            XCTAssertEqual(namespace, PendingOrderFixture.namespace, spelling)
+            XCTAssertEqual(namespace.fileName, PendingOrderFixture.namespace.fileName, spelling)
+            XCTAssertEqual(slot, .record(record), spelling)
+        }
     }
 
 

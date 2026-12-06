@@ -1,8 +1,8 @@
 import CryptoKit
 import Foundation
 
-/// The scope one pending-create slot belongs to: the backend origin and
-/// the signed-in user's public ID.
+/// The scope one pending-create slot belongs to: the normalized backend
+/// base URL and the signed-in user's public ID.
 ///
 /// A record is stored under, bound to and checked against its namespace
 /// three ways: the slot's file name is a hash of ``key``, the stored
@@ -12,23 +12,39 @@ import Foundation
 /// another backend therefore fails every check and is never loaded,
 /// shown or replayed.
 struct PendingOrderNamespace: Hashable, Sendable {
-    /// Serialized backend origin, ``scheme://host[:port]``.
+    /// The normalized backend base URL; see ``normalizedBackend(_:)``.
     let backend: String
     /// The signed-in user's public ID.
     let identity: String
 
     /// Namespace for the backend at ``baseURL`` and the user
     /// ``identity``, or `nil` when ``baseURL`` has no origin or
-    /// ``identity`` is empty. Only the origin of ``baseURL`` counts, so
-    /// ``https://host/api`` and ``https://HOST:443/api/`` share a slot.
+    /// ``identity`` is empty.
     init?(baseURL: String, identity: String) {
-        guard !identity.isEmpty,
-              let url = URL(string: baseURL),
+        guard !identity.isEmpty, let backend = Self.normalizedBackend(baseURL) else {
+            return nil
+        }
+        self.backend = backend
+        self.identity = identity
+    }
+
+    /// The full base URL in one canonical spelling: scheme and host
+    /// lowercased (an IPv6 host in its canonical, bracketed form), the
+    /// scheme's default port dropped, the path kept with any trailing
+    /// slash stripped, and any query or fragment dropped. Two backends
+    /// on one origin with different paths therefore get different slots,
+    /// while ``https://HOST:443/api/`` and ``https://host/api`` share one.
+    /// Returns `nil` when ``baseURL`` has no origin.
+    static func normalizedBackend(_ baseURL: String) -> String? {
+        guard let url = URL(string: baseURL),
               let origin = SameOriginRedirectPolicy.Origin(url) else {
             return nil
         }
-        self.backend = origin.serialized
-        self.identity = identity
+        var path = url.path(percentEncoded: true)
+        while path.hasSuffix("/") {
+            path.removeLast()
+        }
+        return origin.serialized + path
     }
 
     /// ``backend|identity``, the string the file name and the binding
