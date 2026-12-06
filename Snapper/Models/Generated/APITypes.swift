@@ -5044,6 +5044,7 @@ struct PositionData: Codable, Sendable {
     let sourceVenueEventId: Int?
     let positionCyclePublicId: String?
     let walletPublicId: String?
+    let canProtect: Bool?
     let isDust: Bool?
     let quantityDecimals: Int?
     let priceDecimals: Int?
@@ -5070,6 +5071,7 @@ struct PositionData: Codable, Sendable {
         case sourceVenueEventId = "source_venue_event_id"
         case positionCyclePublicId = "position_cycle_public_id"
         case walletPublicId = "wallet_public_id"
+        case canProtect = "can_protect"
         case isDust = "is_dust"
         case quantityDecimals = "quantity_decimals"
         case priceDecimals = "price_decimals"
