@@ -340,7 +340,8 @@ final class APIClientOrderWireTests: XCTestCase {
         let cases: [(WsTokenRefresh, CreateTransportFailure)] = [
             (.superseded, .superseded),
             (.redirectRefused, .redirectRefused),
-            (.failed, .sessionExpired),
+            (.rejected, .sessionExpired),
+            (.unavailable, .network(code: URLError.networkConnectionLost.rawValue)),
         ]
         let store = PendingOrderStore(root: root)
         _ = try await store.reserveIfEmpty(PendingOrderFixture.record())
