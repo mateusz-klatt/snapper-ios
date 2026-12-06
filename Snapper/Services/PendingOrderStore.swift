@@ -200,7 +200,8 @@ actor PendingOrderStore {
     }
 
     /// Rewrite the record holding ``key`` durably, as ``sending`` with one
-    /// more attempt, and return the permission to send it again. This is
+    /// more attempt (saturating at ``Int.max`` instead of trapping), and
+    /// return the permission to send it again. This is
     /// the only way to resend a record: a load proves nothing about
     /// durability. Returns `nil`, writing nothing, when the slot does not
     /// hold a verified record with ``key`` or the record is already
@@ -213,7 +214,7 @@ actor PendingOrderStore {
                 return nil
             }
             record.phase = .sending
-            record.attempts += 1
+            record.attempts = record.attempts.addingReportingOverflow(1).overflow ? Int.max : record.attempts + 1
             try files.write(record, in: namespace)
             return DurableCreate(record: record, isRetry: true)
         }

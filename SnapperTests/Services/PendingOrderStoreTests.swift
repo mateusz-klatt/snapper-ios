@@ -621,6 +621,56 @@ final class PendingOrderStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.ordersDirectory.path), "Nothing may be written.")
     }
 
+    func testRearmSaturatesAttemptsInsteadOfTrapping() async throws {
+        let store = PendingOrderStore(root: root)
+        var record = PendingOrderFixture.record()
+        _ = try await store.reserveIfEmpty(record)
+        record.attempts = Int.max
+        _ = try await store.replace(record)
+
+        let rearmed = try await store.rearm(PendingOrderFixture.namespace, key: "key-1")
+        let slot = try await store.load(PendingOrderFixture.namespace)
+
+        XCTAssertNotNil(rearmed)
+        guard case .record(let saturated) = slot else {
+            return XCTFail("Expected a record, got \(slot).")
+        }
+        XCTAssertEqual(saturated.attempts, Int.max)
+    }
+
+    /// The anchor stands for ``Library``: when its sync fails after the
+    /// rename, the reserve issues no token, the occupied slot refuses a
+    /// fresh reserve, a rearm that hits the same failure issues none
+    /// either, and only a rearm whose whole chain, Library included,
+    /// syncs yields a token.
+    func testALibrarySyncFailureIssuesNoTokenUntilARearmSyncs() async throws {
+        let library = root.appendingPathComponent("Library", isDirectory: true)
+        let support = library.appendingPathComponent("Application Support", isDirectory: true)
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        let libraryPath = library.standardizedFileURL.path
+        let failing = PendingOrderStore(root: support, syncer: RecordingSyncer(failingPath: libraryPath))
+
+        var reserveToken: DurableCreate?
+        do {
+            reserveToken = try await failing.reserveIfEmpty(PendingOrderFixture.record())
+            XCTFail("A failed Library sync must fail the reserve.")
+        } catch {
+            XCTAssertEqual(error as? PendingOrderStoreError, .syncFailed(errno: EIO))
+        }
+        let blocked = try await failing.reserveIfEmpty(PendingOrderFixture.record(key: "key-2"))
+        let failedRearm = try? await failing.rearm(PendingOrderFixture.namespace, key: "key-1")
+        let syncer = RecordingSyncer()
+        let healthy = PendingOrderStore(root: support, syncer: syncer)
+        let rearmed = try await healthy.rearm(PendingOrderFixture.namespace, key: "key-1")
+
+        XCTAssertNil(reserveToken)
+        XCTAssertNil(blocked)
+        XCTAssertNil(failedRearm)
+        XCTAssertNotNil(rearmed)
+        XCTAssertEqual(rearmed?.isRetry, true)
+        XCTAssertEqual(syncer.calls.last?.path, libraryPath, "The token comes only after Library itself synced.")
+    }
+
     func testATokenIsSpentOnce() async throws {
         let store = PendingOrderStore(root: root)
         let token = try await store.reserveIfEmpty(PendingOrderFixture.record())
@@ -815,9 +865,11 @@ private final class RecordingSyncer: DurableSyncing, @unchecked Sendable {
     private let lock = NSLock()
     private var stored: [Call] = []
     private let failing: Target?
+    private let failingPath: String?
 
-    init(failing: Target? = nil) {
+    init(failing: Target? = nil, failingPath: String? = nil) {
         self.failing = failing
+        self.failingPath = failingPath
     }
 
     var calls: [Call] {
@@ -834,7 +886,7 @@ private final class RecordingSyncer: DurableSyncing, @unchecked Sendable {
             target = .root
         }
         lock.withLock { stored.append(Call(path: path, target: target, onMainThread: Thread.isMainThread)) }
-        if target == failing {
+        if target == failing || path == failingPath {
             throw PendingOrderStoreError.syncFailed(errno: EIO)
         }
     }

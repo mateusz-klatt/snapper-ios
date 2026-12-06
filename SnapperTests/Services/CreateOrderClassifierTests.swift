@@ -57,7 +57,10 @@ final class CreateOrderClassifierTests: XCTestCase {
         Row(name: "409 other code, malformed message", attempt: response(409, #"{"detail":{"error_code":"plan_conflict","message":42}}"#), first: .rejected, retry: .unknown),
         Row(name: "409 non-string code", attempt: response(409, #"{"detail":{"error_code":42,"message":"x"}}"#), first: .unknown, retry: .unknown),
         Row(name: "409 object code", attempt: response(409, #"{"detail":{"error_code":{"x":1}}}"#), first: .unknown, retry: .unknown),
-        Row(name: "409 null code", attempt: response(409, #"{"detail":{"error_code":null,"message":"x"}}"#), first: .alreadySubmitted, retry: .alreadySubmitted),
+        Row(name: "409 null code", attempt: response(409, #"{"detail":{"error_code":null,"message":"x"}}"#), first: .unknown, retry: .unknown),
+        Row(name: "409 empty-string code", attempt: response(409, #"{"detail":{"error_code":"","message":"x"}}"#), first: .unknown, retry: .unknown),
+        Row(name: "409 array code", attempt: response(409, #"{"detail":{"error_code":["x"]}}"#), first: .unknown, retry: .unknown),
+        Row(name: "409 undecodable body", attempt: response(409, "not json"), first: .alreadySubmitted, retry: .alreadySubmitted),
         Row(name: "409 reused, malformed message", attempt: response(409, #"{"detail":{"error_code":"idempotency_key_reused","message":[1]}}"#), first: .alreadySubmitted, retry: .alreadySubmitted),
     ]
 
@@ -87,31 +90,50 @@ final class CreateOrderClassifierTests: XCTestCase {
             return XCTFail("Expected rejected, got \(outcome).")
         }
         XCTAssertEqual(status, 422)
-        XCTAssertEqual(detail, OrderErrorDetail(errorCode: "caps_exceeded", message: "Over cap"))
+        XCTAssertEqual(detail, OrderErrorDetail(code: .value("caps_exceeded"), message: "Over cap"))
     }
 
     func testOrderErrorDetailDecodesBothShapes() {
         XCTAssertEqual(
             OrderErrorDetail.decode(PendingOrderFixture.reusedKeyBody),
-            OrderErrorDetail(errorCode: "idempotency_key_reused", message: "Idempotency key already used")
+            OrderErrorDetail(code: .value("idempotency_key_reused"), message: "Idempotency key already used")
         )
-        XCTAssertEqual(OrderErrorDetail.decode(Data(#"{"detail":"Plain"}"#.utf8)), OrderErrorDetail(errorCode: nil, message: "Plain"))
+        XCTAssertEqual(OrderErrorDetail.decode(Data(#"{"detail":"Plain"}"#.utf8)), OrderErrorDetail(code: .absent, message: "Plain"))
         XCTAssertNil(OrderErrorDetail.decode(Data(#"{"detail":42}"#.utf8)))
         XCTAssertEqual(
             OrderErrorDetail.decode(Data(#"{"detail":{"error_code":"plan_conflict","message":42}}"#.utf8)),
-            OrderErrorDetail(errorCode: "plan_conflict", message: nil),
+            OrderErrorDetail(code: .value("plan_conflict"), message: nil),
             "A malformed message must not hide the code."
         )
         XCTAssertEqual(
             OrderErrorDetail.decode(Data(#"{"detail":{"error_code":42}}"#.utf8)),
-            OrderErrorDetail(errorCode: OrderErrorDetail.unreadableCode, message: nil)
+            OrderErrorDetail(code: .unreadable, message: nil)
         )
         XCTAssertEqual(
             OrderErrorDetail.decode(Data(#"{"detail":{"error_code":null,"message":"m"}}"#.utf8)),
-            OrderErrorDetail(errorCode: nil, message: "m")
+            OrderErrorDetail(code: .unreadable, message: "m")
         )
         XCTAssertNil(OrderErrorDetail.decode(Data("not json".utf8)))
         XCTAssertNil(OrderErrorDetail.decode(Data()))
+    }
+
+    func testErrorCodeKeepsAbsentValidAndUnreadableDistinct() {
+        let cases: [(String, OrderErrorDetail.Code)] = [
+            (#"{"detail":{"message":"m"}}"#, .absent),
+            (#"{"detail":"Conflict"}"#, .absent),
+            (#"{"detail":{"error_code":"idempotency_key_reused"}}"#, .value("idempotency_key_reused")),
+            (#"{"detail":{"error_code":"plan_conflict"}}"#, .value("plan_conflict")),
+            (#"{"detail":{"error_code":null}}"#, .unreadable),
+            (#"{"detail":{"error_code":""}}"#, .unreadable),
+            (#"{"detail":{"error_code":7}}"#, .unreadable),
+            (#"{"detail":{"error_code":{}}}"#, .unreadable),
+        ]
+        for (body, expected) in cases {
+            XCTAssertEqual(OrderErrorDetail.decode(Data(body.utf8))?.code, expected, body)
+        }
+        XCTAssertEqual(OrderErrorDetail(code: .value("x"), message: nil).errorCode, "x")
+        XCTAssertNil(OrderErrorDetail(code: .unreadable, message: nil).errorCode)
+        XCTAssertNil(OrderErrorDetail(code: .absent, message: nil).errorCode)
     }
 
     func testTransportFailureMapping() {

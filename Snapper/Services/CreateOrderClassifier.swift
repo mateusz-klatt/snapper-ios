@@ -60,21 +60,37 @@ enum CreateTransportFailure: Sendable, Equatable {
 /// which lands in ``message`` with no ``errorCode``.
 ///
 /// ``error_code`` and ``message`` are decoded independently, so a
-/// malformed ``message`` can never hide a valid code. An ``error_code``
-/// that is present but not a string decodes as ``unreadableCode``: a
-/// code was sent but cannot be read, so the 409 is neither a bare
-/// conflict nor a known other code, and classifies as unknown.
+/// malformed ``message`` can never hide a valid code. ``error_code`` is
+/// kept as one of three ``Code`` cases: absent, a readable value, or
+/// unreadable (see ``CreateOrderClassifier/classifyCreate(_:isRetry:)``
+/// for how each one classifies on a 409).
 struct OrderErrorDetail: Decodable, Equatable, Sendable {
     static let idempotencyKeyReused = "idempotency_key_reused"
-    /// ``errorCode`` for an ``error_code`` member that is not a string.
-    static let unreadableCode = ""
 
-    let errorCode: String?
+    /// What the ``error_code`` member held, kept as three distinct cases.
+    enum Code: Equatable, Sendable {
+        /// No ``error_code`` member at all, or a string-valued
+        /// ``detail``: a bare conflict.
+        case absent
+        /// A non-empty string code.
+        case value(String)
+        /// A member that was sent but cannot be read: JSON ``null``, an
+        /// empty string, a number, an object or an array.
+        case unreadable
+    }
+
+    let code: Code
     let message: String?
 
-    init(errorCode: String?, message: String?) {
-        self.errorCode = errorCode
+    init(code: Code, message: String?) {
+        self.code = code
         self.message = message
+    }
+
+    /// The code when it is a readable string, else `nil`.
+    var errorCode: String? {
+        guard case .value(let value) = code else { return nil }
+        return value
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -84,17 +100,22 @@ struct OrderErrorDetail: Decodable, Equatable, Sendable {
 
     init(from decoder: Decoder) throws {
         if let text = try? decoder.singleValueContainer().decode(String.self) {
-            self.init(errorCode: nil, message: text)
+            self.init(code: .absent, message: text)
             return
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let code: String?
-        if container.contains(.errorCode), (try? container.decodeNil(forKey: .errorCode)) != true {
-            code = (try? container.decode(String.self, forKey: .errorCode)) ?? Self.unreadableCode
-        } else {
-            code = nil
+        self.init(
+            code: Self.code(in: container),
+            message: try? container.decodeIfPresent(String.self, forKey: .message)
+        )
+    }
+
+    private static func code(in container: KeyedDecodingContainer<CodingKeys>) -> Code {
+        guard container.contains(.errorCode) else { return .absent }
+        guard let text = try? container.decode(String.self, forKey: .errorCode), !text.isEmpty else {
+            return .unreadable
         }
-        self.init(errorCode: code, message: try? container.decodeIfPresent(String.self, forKey: .message))
+        return .value(text)
     }
 
     private struct Envelope: Decodable {
@@ -134,10 +155,21 @@ enum CreateOrderClassifier {
     ///
     /// - 2xx with a decodable plan: created. A 2xx whose body does not
     ///   decode: unknown.
-    /// - 409 whose ``error_code`` is absent or ``idempotency_key_reused``,
-    ///   on any attempt: already submitted. A first-attempt 409 counts
-    ///   too: the client may have sent the key before without knowing.
-    ///   A 409 whose ``error_code`` is present but unreadable: unknown.
+    /// - 409, by its ``error_code`` (``OrderErrorDetail/Code``):
+    ///   - absent (no member, a string ``detail``, or no decodable
+    ///     detail at all): already submitted, on any attempt. This is the
+    ///     plan's "``error_code`` nil" and Android's bare 409. A
+    ///     first-attempt 409 counts too: the client may have sent the key
+    ///     before without knowing.
+    ///   - ``idempotency_key_reused``: already submitted, on any attempt.
+    ///   - unreadable, which includes an explicit JSON ``null`` and an
+    ///     empty string as well as a number, object or array: unknown on
+    ///     any attempt. A member that was sent but says nothing readable
+    ///     is not the plan's absent code, and reading it as "already
+    ///     submitted" would offer no Retry for an order that may not
+    ///     exist, while unknown keeps the key and lets a retry ask again.
+    ///   - any other value: rejected on a first attempt, unknown on a
+    ///     retry.
     /// - On a retry, anything else is unknown. ``caps_enforcer.guard``
     ///   runs before the insert, so a caps refusal or another 4xx on a
     ///   retry says nothing about the earlier attempt.
@@ -183,12 +215,12 @@ enum CreateOrderClassifier {
         }
         let detail = OrderErrorDetail.decode(body)
         if statusCode == 409 {
-            switch detail?.errorCode {
-            case nil, OrderErrorDetail.idempotencyKeyReused:
+            switch detail?.code ?? .absent {
+            case .absent, .value(OrderErrorDetail.idempotencyKeyReused):
                 return .alreadySubmitted
-            case OrderErrorDetail.unreadableCode:
+            case .unreadable:
                 return .unknown
-            default:
+            case .value:
                 break
             }
         }
