@@ -450,8 +450,8 @@ class AuthService: ObservableObject {
         /// audit list (``read:ai_reviews``), or the delegate pending inbox
         /// with its decision controls (a delegate identity, ``read:signals``
         /// and ``submit:ai_review_decision``). A non-delegate holding only
-        /// ``submit:ai_review_decision`` would open an empty screen, so it
-        /// no longer sees the entry.
+        /// ``submit:ai_review_decision`` would open a screen whose only
+        /// fetch 403s, so it no longer sees the entry.
         if resource == "ai-reviews" {
             return AiReviewsViewModel.showsEntry(
                 canReadAudit: user.effectivePermissions?.contains(.readAiReviews) == true,

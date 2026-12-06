@@ -107,6 +107,10 @@ final class AiReviewPermissionContractTests: XCTestCase {
             "an empty identity is not an identity"
         )
         XCTAssertFalse(
+            AiReviewsViewModel.showsPendingInbox(delegatePublicId: " \n", canReadSignals: true),
+            "a blank identity is not an identity, matching Android's isNullOrBlank"
+        )
+        XCTAssertFalse(
             AiReviewsViewModel.showsPendingInbox(delegatePublicId: nil, canReadSignals: false)
         )
     }
@@ -181,6 +185,7 @@ final class AiReviewPermissionContractTests: XCTestCase {
             (false, "delegate-1", true, true, true),
             (false, nil, true, true, false),
             (false, "", true, true, false),
+            (false, "   ", true, true, false),
             (false, "delegate-1", false, true, false),
             (false, "delegate-1", true, false, false),
             (false, nil, false, true, false),
@@ -227,6 +232,23 @@ final class AiReviewPermissionContractTests: XCTestCase {
             effectivePermissions: [.submitAiReviewDecision, .readSignals]
         )
         XCTAssertTrue(authService.canAccess("ai-reviews"), "a delegate with inbox and decision rights opens the inbox")
+
+        authService.currentUser = Self.makeUser(
+            role: .aiDelegate,
+            delegatePublicId: "delegate-1",
+            effectivePermissions: [.submitAiReviewDecision]
+        )
+        XCTAssertFalse(
+            authService.canAccess("ai-reviews"),
+            "a delegate without read:signals cannot load the inbox"
+        )
+
+        authService.currentUser = Self.makeUser(
+            role: .aiDelegate,
+            delegatePublicId: "",
+            effectivePermissions: [.submitAiReviewDecision, .readSignals]
+        )
+        XCTAssertFalse(authService.canAccess("ai-reviews"), "an empty delegate identity is no delegate")
 
         authService.currentUser = Self.makeUser(
             role: .aiDelegate,

@@ -336,7 +336,8 @@ final class AiReviewsViewModel {
     /// carries no ``delegate_public_id``, because the snapshot is keyed
     /// on the delegate identity rather than on a permission.
     static func showsPendingInbox(delegatePublicId: String?, canReadSignals: Bool) -> Bool {
-        guard let delegatePublicId, !delegatePublicId.isEmpty else { return false }
+        guard let delegatePublicId,
+              !delegatePublicId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         return canReadSignals
     }
 
