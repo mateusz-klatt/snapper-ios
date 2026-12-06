@@ -1458,7 +1458,7 @@ final class I18nScreenshotUITests: XCTestCase {
             "\(role) did not auto-select BTC-USD on Market data"
         )
         XCTAssertTrue(
-            app.staticTexts["Live"].waitForExistence(timeout: 30),
+            app.descendants(matching: .any)["market.stream.dot.green"].waitForExistence(timeout: 30),
             "\(role) Market data did not reach the Live state"
         )
         XCTAssertFalse(
