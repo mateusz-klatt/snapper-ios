@@ -822,7 +822,7 @@ final class APIClientPinnedRecoveryTests: XCTestCase {
     /// pinned session has been replaced.
     func testTokenForReplacedSessionDoesNotReplay() async {
         let auth = FakeAuthService()
-        await auth.setNextOutcome(.token("fresh"))
+        await auth.setNextOutcome(.token("fresh", expiresAt: Date().addingTimeInterval(900)))
         await auth.setSessionIsCurrent(false)
         let client = APIClient(session: session, authService: auth, apiBaseURLProvider: { "https://backend.example/api" })
 
@@ -846,7 +846,7 @@ final class APIClientPinnedRecoveryTests: XCTestCase {
 
         _ = try? await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL")
 
-        let pin = await auth.currentPin
+        let pin = auth.currentPin
         let refreshPins = await auth.refreshPins
         let logoutPins = await auth.logoutPins
         let logoutCalls = await auth.logoutCalls

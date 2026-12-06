@@ -374,7 +374,7 @@ final class SameOriginRedirectPolicyTests: XCTestCase {
 
         let outcome = await authService.refreshWsToken()
 
-        XCTAssertEqual(outcome, .token("ws-alice"))
+        XCTAssertEqual(outcome.tokenValue, "ws-alice")
         XCTAssertEqual(recorder.cookieHeaders, ["refresh_token=persisted-cookie"])
         XCTAssertEqual(refreshCookieValues(), ["rotated-cookie"])
     }

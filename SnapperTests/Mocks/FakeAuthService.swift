@@ -2,12 +2,20 @@ import Foundation
 @testable import Snapper
 
 /// Actor-based `AuthRefreshing` stub for `WebSocketManager` + `APIClient`
-/// tests. Actor isolation is natural here — both protocol methods are
-/// `async`, and test reads (`fetchCalls`, `logoutCalls`) are awaitable.
+/// tests. Actor isolation is natural here — the protocol's token and
+/// logout methods are `async`, and test reads (`fetchCalls`,
+/// `logoutCalls`) are awaitable. The session pin lives in a locked box
+/// instead, because ``sessionPin()`` is synchronous on the main actor:
+/// a test can replace it with ``replaceSessionPin(_:)`` in the same
+/// synchronous step that delivers a frame, before any task hop, to model
+/// a re-login that lands while the manager's work is queued.
 actor FakeAuthService: AuthRefreshing {
     var fetchCalls: Int = 0
     var logoutCalls: Int = 0
     var nextToken: String?
+    /// Lifetime of the tokens ``refreshWsToken()`` hands out, counted
+    /// from the moment each one is handed out.
+    var nextTokenLifetime: TimeInterval = 900
 
     init(nextToken: String? = nil) {
         self.nextToken = nextToken
@@ -15,6 +23,10 @@ actor FakeAuthService: AuthRefreshing {
 
     func setNextToken(_ token: String?) {
         self.nextToken = token
+    }
+
+    func setNextTokenLifetime(_ lifetime: TimeInterval) {
+        nextTokenLifetime = lifetime
     }
 
     /// When set, ``refreshWsToken()`` reports this outcome instead of
@@ -33,38 +45,54 @@ actor FakeAuthService: AuthRefreshing {
         if let nextOutcome {
             return nextOutcome
         }
-        return nextToken.map(WsTokenRefresh.token) ?? .rejected
+        guard let nextToken else { return .rejected }
+        return .token(nextToken, expiresAt: Date().addingTimeInterval(nextTokenLifetime))
     }
 
+    /// Unpinned logout, counted in ``logoutCalls``. Only
+    /// ``logoutIfCurrent(_:)`` reaches it through the protocol.
     func logout() async {
         logoutCalls += 1
     }
 
-    /// Calls to ``handshakeWsToken()``.
+    /// Calls to ``handshakeWsToken(pinnedTo:)``.
     var handshakeCalls: Int = 0
-    /// When set, ``handshakeWsToken()`` hands this out once without a
-    /// refresh, like a token minted by a cold-start restore.
+    /// Pins passed to ``handshakeWsToken(pinnedTo:)``.
+    var handshakePins: [SessionPin] = []
+    /// When set, ``handshakeWsToken(pinnedTo:)`` hands this out once
+    /// without a refresh, like a token minted by a cold-start restore.
     var stashedHandshakeToken: String?
 
     func setStashedHandshakeToken(_ token: String?) {
         stashedHandshakeToken = token
     }
 
-    func handshakeWsToken() async -> WsTokenRefresh {
+    func handshakeWsToken(pinnedTo pin: SessionPin) async -> WsTokenRefresh {
         handshakeCalls += 1
+        handshakePins.append(pin)
         if let stashed = stashedHandshakeToken {
             stashedHandshakeToken = nil
-            return .token(stashed)
+            return .token(stashed, expiresAt: Date().addingTimeInterval(nextTokenLifetime))
         }
-        return await refreshWsToken()
+        return await refreshWsToken(pinnedTo: pin)
     }
 
+    private let pinBox = PinBox()
+
     func setCurrentPin(_ pin: SessionPin) {
-        currentPin = pin
+        pinBox.pin = pin
+    }
+
+    /// Replace the current pin synchronously, as a re-login would.
+    nonisolated func replaceSessionPin(_ pin: SessionPin) {
+        pinBox.pin = pin
     }
 
     /// Pin handed out by ``sessionPin()``.
-    var currentPin = SessionPin(epoch: 0, generation: 0, baseURL: "fake")
+    nonisolated var currentPin: SessionPin {
+        pinBox.pin
+    }
+
     /// When `false`, ``isSessionCurrent(_:)`` and ``logoutIfCurrent(_:)``
     /// treat every pin as replaced.
     var sessionIsCurrent = true
@@ -77,8 +105,8 @@ actor FakeAuthService: AuthRefreshing {
         sessionIsCurrent = current
     }
 
-    func sessionPin() async -> SessionPin {
-        currentPin
+    nonisolated func sessionPin() -> SessionPin {
+        pinBox.pin
     }
 
     func refreshWsToken(pinnedTo pin: SessionPin) async -> WsTokenRefresh {
@@ -87,12 +115,14 @@ actor FakeAuthService: AuthRefreshing {
     }
 
     func isSessionCurrent(_ pin: SessionPin) async -> Bool {
-        sessionIsCurrent && pin == currentPin
+        sessionIsCurrent && pin == pinBox.pin
     }
 
+    /// Mirrors ``AuthService/logoutIfCurrent(_:)``: a cancelled caller or
+    /// a replaced session logs nothing out.
     func logoutIfCurrent(_ pin: SessionPin) async {
         logoutPins.append(pin)
-        guard await isSessionCurrent(pin) else { return }
+        guard !Task.isCancelled, await isSessionCurrent(pin) else { return }
         await logout()
     }
 
@@ -105,11 +135,37 @@ actor FakeAuthService: AuthRefreshing {
     }
 
     func requestContext(for target: RequestTarget) async -> RequestContext {
-        RequestContext(pin: currentPin, baseURL: target.clientBaseURL(), target: target)
+        RequestContext(pin: pinBox.pin, baseURL: target.clientBaseURL(), target: target)
     }
 
     func replayContext(for target: RequestTarget, ifCurrent pin: SessionPin) async -> RequestContext? {
         guard await isSessionCurrent(pin) else { return nil }
         return RequestContext(pin: pin, baseURL: target.clientBaseURL(), target: target)
+    }
+}
+
+/// The fake's current pin behind a lock, readable without an actor hop.
+private final class PinBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = SessionPin(epoch: 0, generation: 0, baseURL: "fake")
+
+    var pin: SessionPin {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}
+
+extension WsTokenRefresh {
+    /// The token of a ``WsTokenRefresh/token(_:expiresAt:)`` outcome, so
+    /// tests can compare tokens without matching their minted expiry.
+    var tokenValue: String? {
+        if case .token(let token, _) = self { return token }
+        return nil
+    }
+
+    /// The expiry of a ``WsTokenRefresh/token(_:expiresAt:)`` outcome.
+    var tokenExpiry: Date? {
+        if case .token(_, let expiresAt) = self { return expiresAt }
+        return nil
     }
 }

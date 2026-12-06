@@ -5,25 +5,33 @@ import Foundation
 /// Production uses `AuthService.shared` (conformance added via extension).
 /// Tests inject `FakeAuthService` (actor) to drive reauth + logout paths
 /// deterministically without hitting a network.
+///
+/// Every ws_token and logout entry point is pinned to a ``SessionPin``,
+/// so work that outlived its session can never refresh, authenticate
+/// or log out the session that replaced it.
 protocol AuthRefreshing: AnyObject, Sendable {
-    func refreshWsToken() async -> WsTokenRefresh
-    /// The token for a WebSocket handshake. The first handshake after a
-    /// cold-start restore reuses the token that restore minted, once,
-    /// while it is still the current session's and not about to expire;
-    /// otherwise this is ``refreshWsToken()``.
-    func handshakeWsToken() async -> WsTokenRefresh
-    func logout() async
-    /// The session as it is now. ``APIClient`` captures it before it
-    /// sends a request, so the request's 401 recovery acts only for that
-    /// session.
-    func sessionPin() async -> SessionPin
-    /// ``refreshWsToken()`` for the session ``pin`` names; a stale pin
+    /// The token for a WebSocket handshake of the session ``pin``
+    /// names. The first handshake after a cold-start restore reuses the
+    /// token that restore minted, once, while ``pin`` is still current
+    /// and the token passes ``HandshakeTokenLifetime``; otherwise this
+    /// is ``refreshWsToken(pinnedTo:)``. A stale pin reports
+    /// ``WsTokenRefresh/superseded`` without consuming the restored
+    /// token or sending a request.
+    func handshakeWsToken(pinnedTo pin: SessionPin) async -> WsTokenRefresh
+    /// The session as it is now. Synchronous on the main actor, so
+    /// ``WebSocketManager`` captures it in the same step that captures
+    /// the socket, before any task hop or `await`. ``APIClient`` gets
+    /// it through ``requestContext(for:)`` before it sends a request.
+    @MainActor func sessionPin() -> SessionPin
+    /// A ws_token refresh for the session ``pin`` names; a stale pin
     /// reports ``WsTokenRefresh/superseded`` without a request.
     func refreshWsToken(pinnedTo pin: SessionPin) async -> WsTokenRefresh
     /// Whether ``pin`` still names the current session.
     func isSessionCurrent(_ pin: SessionPin) async -> Bool
-    /// ``logout()``, but only while ``pin`` still names the current
-    /// session and the calling task is not cancelled; otherwise a no-op.
+    /// Log out, but only while ``pin`` still names the current session
+    /// and the calling task is not cancelled; otherwise a no-op. This is
+    /// the only logout the protocol offers, so no caller can sign out a
+    /// session it did not pin.
     func logoutIfCurrent(_ pin: SessionPin) async
     /// The current session's pin together with the request's URL on
     /// the pin's backend and its CSRF token, taken in one step so the
@@ -83,7 +91,9 @@ struct SessionPin: Sendable, Equatable {
 /// Outcome of a ws_token refresh as ``APIClient`` and
 /// ``WebSocketManager`` see it.
 enum WsTokenRefresh: Sendable, Equatable {
-    case token(String)
+    /// A ws_token and the expiry the backend minted it with, so a token
+    /// kept for later use can be checked against its own lifetime.
+    case token(String, expiresAt: Date)
     /// The backend refused the session (a 4xx other than 408 or 429), or
     /// no user is signed in. Callers end the session.
     case rejected
@@ -102,6 +112,21 @@ enum WsTokenRefresh: Sendable, Equatable {
     /// operation without logging out, because logging out now would
     /// tear down the session that superseded it.
     case superseded
+}
+
+/// When a ws_token minted earlier may still open a WebSocket
+/// handshake. The restored-session token in ``AuthService`` and the late
+/// token ``WebSocketManager`` carries to a replacement socket both pass
+/// this one check, so neither can send a token that expires before the
+/// server has accepted it.
+enum HandshakeTokenLifetime {
+    /// A token with this much lifetime or less left is never reused; a
+    /// fresh one is fetched instead.
+    static let minimumRemaining: TimeInterval = 30
+
+    static func isUsable(expiringAt expiresAt: Date, now: Date = Date()) -> Bool {
+        expiresAt.timeIntervalSince(now) > minimumRemaining
+    }
 }
 
 /// Backend wallet scoping as ``WalletPickerViewModel`` sees it.

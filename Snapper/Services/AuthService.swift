@@ -497,7 +497,7 @@ class AuthService: ObservableObject {
     func refreshWsToken(pinnedTo pin: SessionPin) async -> WsTokenRefresh {
         switch await rotate(payload: nil, pin: pin) {
         case .refreshed(let data):
-            return .token(data.wsToken)
+            return .token(data.wsToken, expiresAt: data.wsTokenExp)
         case .redirectRefused:
             return .redirectRefused
         case .superseded:
@@ -509,20 +509,23 @@ class AuthService: ObservableObject {
         }
     }
 
-    func handshakeWsToken() async -> WsTokenRefresh {
+    /// The handshake token for the session ``pin`` names. A caller that
+    /// no longer owns that session gets ``WsTokenRefresh/superseded``
+    /// and leaves the restored token alone, so a stale handshake can
+    /// neither spend nor see the current session's token. Otherwise the
+    /// restored token is taken out before it is checked, so it is used
+    /// at most once, and only while it belongs to ``pin`` and passes
+    /// ``HandshakeTokenLifetime``.
+    func handshakeWsToken(pinnedTo pin: SessionPin) async -> WsTokenRefresh {
+        guard callerOwnsSession(pin) else { return .superseded }
         if let stashed = handshakeToken {
             handshakeToken = nil
-            if isSessionCurrent(stashed.pin),
-               stashed.expiresAt.timeIntervalSinceNow > Self.handshakeTokenMinimumLifetime {
-                return .token(stashed.token)
+            if stashed.pin == pin, HandshakeTokenLifetime.isUsable(expiringAt: stashed.expiresAt) {
+                return .token(stashed.token, expiresAt: stashed.expiresAt)
             }
         }
-        return await refreshWsToken()
+        return await refreshWsToken(pinnedTo: pin)
     }
-
-    /// A restored ws_token closer than this to expiry is not reused for
-    /// the handshake; a fresh one is fetched instead.
-    private static let handshakeTokenMinimumLifetime: TimeInterval = 30
 
     /// The session as it is now; see ``SessionPin``.
     func sessionPin() -> SessionPin {

@@ -57,10 +57,22 @@ class WebSocketManager: ObservableObject {
     /// replaced, kept for the replacement's handshake. Without it, a
     /// token fetch that keeps finishing just after the server's
     /// handshake deadline would make every reconnect time out again. It
-    /// is used only for the session it was minted for and only within
-    /// ``carriedHandshakeTokenLifetime``.
-    private var carriedHandshakeToken: (token: String, pin: SessionPin, receivedAt: Date)?
-    private let carriedHandshakeTokenLifetime: TimeInterval = 60
+    /// keeps the expiry the backend minted it with, is taken out before
+    /// it is checked, so it is used at most once, and is sent only for
+    /// the session it was minted for and only while it passes
+    /// ``HandshakeTokenLifetime``. ``disconnect()`` and the auth-failure
+    /// teardown drop it.
+    private var carriedHandshakeToken: (token: String, expiresAt: Date, pin: SessionPin)?
+    /// The handshake in flight. Only one runs at a time: a new
+    /// `auth_required` cancels the previous one, and ``disconnect()``
+    /// cancels it, so a handshake that outlived its connection can
+    /// neither send nor carry a token. A socket that merely dropped
+    /// keeps it running, so its late token can still be carried to the
+    /// replacement.
+    private var handshakeTask: Task<Void, Never>?
+    /// The `reauth_required` renewal in flight; cancelled like
+    /// ``proactiveRefreshTask`` whenever its socket goes away.
+    private var reauthTask: Task<Void, Never>?
 
     /// Confirmed subscriptions — survive reconnects so the dispatcher can
     /// replay them on the next `auth_complete`.
@@ -75,10 +87,11 @@ class WebSocketManager: ObservableObject {
         case authenticating
         case connected
         case error(String)
-        /// Terminal state reached when token refresh fails or auth is
-        /// rejected — the manager calls `AuthService.logout()` so the UI
-        /// routes back to `LoginView`. Distinct from `.error` so views
-        /// can render a logout-specific message.
+        /// Terminal state reached when the backend rejects the session
+        /// or the server rejects the handshake — the manager logs out
+        /// the pinned session (`logoutIfCurrent`) so the UI routes back
+        /// to `LoginView`. Distinct from `.error` so views can render a
+        /// logout-specific message.
         case authFailed(String)
     }
 
@@ -138,6 +151,10 @@ class WebSocketManager: ObservableObject {
         shouldReconnect = false
         consecutiveRedirectRefusals = 0
         carriedHandshakeToken = nil
+        handshakeTask?.cancel()
+        handshakeTask = nil
+        reauthTask?.cancel()
+        reauthTask = nil
         intentionalDisconnect = true
         reconnectAttempts = 0
         pingTimer?.invalidate()
@@ -333,7 +350,7 @@ class WebSocketManager: ObservableObject {
         switch type {
         case "auth_required":
             connectionState = .authenticating
-            Task { await self.performAuthentication() }
+            startHandshake()
 
         case "auth_ok":
             break
@@ -342,24 +359,10 @@ class WebSocketManager: ObservableObject {
             handleAuthComplete(data: data, rawJSON: json)
 
         case "auth_failed":
-            let reason = json["reason"] as? String ?? "unknown"
-            logger.error("WebSocket auth rejected by server: \(reason)")
-            /// A handshake that missed the server's deadline says nothing
-            /// about the session: reconnect with backoff instead of
-            /// signing the user out.
-            if reason == "timeout" {
-                dropSocket()
-                return
-            }
-            /// Server rejection is also terminal — route through the same
-            /// logout flow as client-side refresh failure so the UI
-            /// consistently falls back to LoginView.
-            let language = AppState.shared.locale.catalogLanguage
-            let detail = json["reason"] as? String ?? LocaleStrings.localized("errors.websocket.unknownReason", in: language)
-            Task { await self.enterAuthFailedAndLogout(reason: String(format: LocaleStrings.localized("errors.websocket.authRejected", in: language), detail)) }
+            handleServerAuthFailure(reason: json["reason"] as? String)
 
         case "reauth_required":
-            Task { await self.performReauthentication() }
+            startReauthentication()
 
         case "reauth_ok":
             subscribeToServerAllowedDefaults()
@@ -374,6 +377,30 @@ class WebSocketManager: ObservableObject {
         default:
             dispatchTypedFrame(type: type, data: data)
         }
+    }
+
+    /// Server-side `auth_failed`. A handshake that missed the server's
+    /// deadline says nothing about the session, so it reconnects with
+    /// backoff. Any other reason is terminal and routes through the same
+    /// logout flow as a client-side rejection so the UI falls back to
+    /// LoginView. The session is pinned and the manager torn down in
+    /// this synchronous step, before the logout's task hop, so a refresh
+    /// that resolves meanwhile no longer owns the socket and cannot log
+    /// out a second time, and a re-login during the hop is never logged
+    /// out. A frame for a connection that already ended is ignored.
+    private func handleServerAuthFailure(reason: String?) {
+        guard isLiveSession else { return }
+        logger.error("WebSocket auth rejected by server: \(reason ?? "unknown")")
+        if reason == "timeout" {
+            dropSocket()
+            return
+        }
+        let pin = authService.sessionPin()
+        let language = AppState.shared.locale.catalogLanguage
+        let detail = reason ?? LocaleStrings.localized("errors.websocket.unknownReason", in: language)
+        enterAuthFailed(reason: String(format: LocaleStrings.localized("errors.websocket.authRejected", in: language), detail))
+        let authService = self.authService
+        Task { await authService.logoutIfCurrent(pin) }
     }
 
     /// Two-pass decode: parse the full `WSAuthCompleteResponse` shape to
@@ -410,6 +437,8 @@ class WebSocketManager: ObservableObject {
     private func scheduleProactiveTokenRefresh() {
         proactiveRefreshTask?.cancel()
         guard let exp = state.wsTokenExp else { return }
+        let socket = webSocketTask
+        let pin = authService.sessionPin()
         let ttl = exp.timeIntervalSinceNow
         let fireAt = ttl * 0.8
         if fireAt <= 0 {
@@ -418,7 +447,7 @@ class WebSocketManager: ObservableObject {
             /// arriving before the refresh fires cancels it cleanly.
             proactiveRefreshTask = Task { [weak self] in
                 guard let self = self, !Task.isCancelled else { return }
-                await self.performReauthentication()
+                await self.performReauthentication(socket: socket, pin: pin)
             }
             return
         }
@@ -428,7 +457,7 @@ class WebSocketManager: ObservableObject {
                 try await sleeper.sleep(seconds: fireAt)
                 try Task.checkCancellation()
                 guard let self = self else { return }
-                await self.performReauthentication()
+                await self.performReauthentication(socket: socket, pin: pin)
             } catch {
                 /// Task cancelled — normal on disconnect.
             }
@@ -585,23 +614,41 @@ class WebSocketManager: ObservableObject {
         return socket === current
     }
 
-    private func performAuthentication() async {
+    /// Start the handshake for the current socket. The socket and the
+    /// session pin are captured here, synchronously, before the task
+    /// hop, so everything the handshake does is pinned to the session
+    /// that received `auth_required`.
+    private func startHandshake() {
         let socket = webSocketTask
-        let pin = await authService.sessionPin()
+        let pin = authService.sessionPin()
+        handshakeTask?.cancel()
+        handshakeTask = Task { await self.performAuthentication(socket: socket, pin: pin) }
+    }
+
+    /// Start a `reauth_required` renewal, pinned like ``startHandshake()``.
+    private func startReauthentication() {
+        let socket = webSocketTask
+        let pin = authService.sessionPin()
+        reauthTask?.cancel()
+        reauthTask = Task { await self.performReauthentication(socket: socket, pin: pin) }
+    }
+
+    private func performAuthentication(socket: WebSocketTaskProtocol?, pin: SessionPin) async {
         let refresh: WsTokenRefresh
-        if let carried = await takeCarriedHandshakeToken() {
-            refresh = .token(carried)
+        if let carried = await takeCarriedHandshakeToken(for: pin) {
+            refresh = carried
         } else {
-            refresh = await authService.handshakeWsToken()
+            refresh = await authService.handshakeWsToken(pinnedTo: pin)
         }
         guard ownsSocket(socket) else {
-            if case .token(let token) = refresh {
-                carryLateHandshakeToken(token, pin: pin)
+            if case .token(let token, let expiresAt) = refresh {
+                carryLateHandshakeToken(token, expiresAt: expiresAt, pin: pin)
             }
             return
         }
+        guard stillOwnsSession(pin) else { return }
         switch refresh {
-        case .token(let token):
+        case .token(let token, _):
             sendEnvelope(["type": "authenticate", "ws_token": token], counter: .control)
         case .redirectRefused:
             logger.error("ws_token refresh for WebSocket auth was refused (redirect or foreign origin) — reconnecting later")
@@ -614,36 +661,54 @@ class WebSocketManager: ObservableObject {
             dropSocket()
         case .rejected:
             logger.error("The backend rejected the session while fetching a ws_token for WebSocket auth — forcing logout")
-            await enterAuthFailedAndLogout(reason: LocaleStrings.localized("errors.websocket.tokenRefresh", in: AppState.shared.locale.catalogLanguage))
+            await enterAuthFailedAndLogout(reason: LocaleStrings.localized("errors.websocket.tokenRefresh", in: AppState.shared.locale.catalogLanguage), pin: pin)
         }
     }
 
     /// Keep a token whose socket was replaced while the fetch ran, for
-    /// the replacement's handshake. A cancelled task (an explicit
-    /// disconnect) or a manager that stopped reconnecting keeps nothing.
-    private func carryLateHandshakeToken(_ token: String, pin: SessionPin) {
+    /// the replacement's handshake. A cancelled handshake (a disconnect,
+    /// or a newer handshake that took over) or a manager that stopped
+    /// reconnecting keeps nothing, so a token the newer handshake may
+    /// already have sent is never kept for another one.
+    private func carryLateHandshakeToken(_ token: String, expiresAt: Date, pin: SessionPin) {
         guard !Task.isCancelled, shouldReconnect else { return }
-        carriedHandshakeToken = (token, pin, Date())
+        carriedHandshakeToken = (token, expiresAt, pin)
     }
 
-    /// The carried token, once, while it is fresh and its session is
-    /// still the current one.
-    private func takeCarriedHandshakeToken() async -> String? {
+    /// The carried token, at most once: it is taken out before it is
+    /// checked, and handed out only to a handshake of the session it was
+    /// minted for, while that session is still current and the token
+    /// passes ``HandshakeTokenLifetime``.
+    private func takeCarriedHandshakeToken(for pin: SessionPin) async -> WsTokenRefresh? {
         guard let carried = carriedHandshakeToken else { return nil }
         carriedHandshakeToken = nil
-        guard Date().timeIntervalSince(carried.receivedAt) < carriedHandshakeTokenLifetime,
-              await authService.isSessionCurrent(carried.pin) else {
+        guard carried.pin == pin,
+              HandshakeTokenLifetime.isUsable(expiringAt: carried.expiresAt),
+              await authService.isSessionCurrent(pin) else {
             return nil
         }
-        return carried.token
+        return .token(carried.token, expiresAt: carried.expiresAt)
     }
 
-    private func performReauthentication() async {
-        let socket = webSocketTask
-        let refresh = await authService.refreshWsToken()
-        guard ownsSocket(socket) else { return }
+    /// Whether the session a renewal was pinned to is still the current
+    /// one. When a re-login or backend change replaced it during the
+    /// fetch, the socket is dropped for a backoff reconnect under the
+    /// new session; nothing of the old outcome is acted on, so a
+    /// rejection meant for the old session never logs out the new one.
+    private func stillOwnsSession(_ pin: SessionPin) -> Bool {
+        guard authService.sessionPin() == pin else {
+            logger.info("The session changed while a ws_token was fetched — reconnecting under the new session")
+            dropSocket()
+            return false
+        }
+        return true
+    }
+
+    private func performReauthentication(socket: WebSocketTaskProtocol?, pin: SessionPin) async {
+        let refresh = await authService.refreshWsToken(pinnedTo: pin)
+        guard ownsSocket(socket), stillOwnsSession(pin) else { return }
         switch refresh {
-        case .token(let token):
+        case .token(let token, _):
             sendEnvelope(["type": "reauth", "ws_token": token], counter: .control)
         case .redirectRefused:
             logger.error("ws_token refresh for reauth was refused (redirect or foreign origin) — reconnecting later")
@@ -656,7 +721,7 @@ class WebSocketManager: ObservableObject {
             dropSocket()
         case .rejected:
             logger.error("The backend rejected the session while fetching a ws_token for reauth — forcing logout")
-            await enterAuthFailedAndLogout(reason: LocaleStrings.localized("errors.websocket.tokenRefresh", in: AppState.shared.locale.catalogLanguage))
+            await enterAuthFailedAndLogout(reason: LocaleStrings.localized("errors.websocket.tokenRefresh", in: AppState.shared.locale.catalogLanguage), pin: pin)
         }
     }
 
@@ -686,12 +751,28 @@ class WebSocketManager: ObservableObject {
         handleDisconnection()
     }
 
-    /// Terminal auth-failure path. Stops reconnect loop, cancels the
-    /// socket, enters `.authFailed`, and logs the user out so the app
-    /// flips to `LoginView` via `SnapperApp`'s auth binding (Commit 3).
-    private func enterAuthFailedAndLogout(reason: String) async {
+    /// Terminal auth-failure path for a renewal the backend rejected:
+    /// tear the manager down, then log out the session ``pin`` names so
+    /// the app flips to `LoginView` via `SnapperApp`'s auth binding.
+    ///
+    /// The logout is pinned, so it is a no-op once a re-login or backend
+    /// change has replaced that session, and a second failure path for
+    /// the same session finds it already being signed out. It runs in
+    /// its own task because the teardown cancels the proactive renewal
+    /// that may be the caller, and a cancelled caller's pinned logout
+    /// would be skipped.
+    private func enterAuthFailedAndLogout(reason: String, pin: SessionPin) async {
+        enterAuthFailed(reason: reason)
+        let authService = self.authService
+        await Task { await authService.logoutIfCurrent(pin) }.value
+    }
+
+    /// Enter `.authFailed` and stop the client in one synchronous step:
+    /// no reconnect, no renewal, no socket and no carried token.
+    private func enterAuthFailed(reason: String) {
         connectionState = .authFailed(reason)
         shouldReconnect = false
+        carriedHandshakeToken = nil
         proactiveRefreshTask?.cancel()
         proactiveRefreshTask = nil
         reconnectWorkItem?.cancel()
@@ -700,7 +781,6 @@ class WebSocketManager: ObservableObject {
         pingTimer = nil
         webSocketTask?.cancel(with: .normalClosure, reason: nil)
         webSocketTask = nil
-        await authService.logout()
     }
 
     private func startPingTimer() {
@@ -722,6 +802,8 @@ class WebSocketManager: ObservableObject {
         pingTimer = nil
         proactiveRefreshTask?.cancel()
         proactiveRefreshTask = nil
+        reauthTask?.cancel()
+        reauthTask = nil
         webSocketTask = nil
         connectionState = .disconnected
 
