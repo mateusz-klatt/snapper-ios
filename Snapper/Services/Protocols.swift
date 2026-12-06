@@ -30,6 +30,14 @@ protocol AuthRefreshing: AnyObject, Sendable {
     /// calling task is not cancelled, checked in the same step that
     /// builds the replay's URL and CSRF token.
     func replayContext(for target: RequestTarget, ifCurrent pin: SessionPin) async -> RequestContext?
+    /// ``replayContext(for:ifCurrent:)`` for a persisted create, used for
+    /// its first send AND its replay: `nil` unless ``pin`` is current,
+    /// the signed-in user's public ID is ``identity`` (the record's
+    /// namespace user), and the calling task is not cancelled, all
+    /// checked in the same step that builds the URL, the CSRF token and
+    /// the captured Cookie header. A current pin is not enough: after a
+    /// re-login on the same backend it can belong to another user.
+    func createContext(for target: RequestTarget, ifCurrent pin: SessionPin, identity: String) async -> RequestContext?
 }
 
 /// What ``APIClient`` is about to send, before any session state is

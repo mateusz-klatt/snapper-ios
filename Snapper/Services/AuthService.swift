@@ -533,6 +533,11 @@ class AuthService: ObservableObject {
         return RequestContext(pin: pin, baseURL: pin.baseURL, target: target)
     }
 
+    func createContext(for target: RequestTarget, ifCurrent pin: SessionPin, identity: String) -> RequestContext? {
+        guard currentUser?.publicId == identity else { return nil }
+        return replayContext(for: target, ifCurrent: pin)
+    }
+
     func selectActiveWallet(_ publicId: String) async -> Bool {
         guard !isLoggingOut, currentUser != nil else { return false }
         guard !appStateProvider().rejectedWalletIds.contains(publicId) else { return false }

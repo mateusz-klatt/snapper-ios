@@ -6,6 +6,10 @@ import XCTest
 /// or malformed input does not.
 final class StrictJSONTests: XCTestCase {
 
+    /// The JSON escape for ``_``, built from the backslash's code point
+    /// so the fixture really holds the six bytes backslash, ``u005f``.
+    private static let escapedUnderscore = String(UnicodeScalar(UInt8(0x5C))) + "u005f"
+
     private func check(_ text: String) -> Bool {
         StrictJSON.isFreeOfDuplicateKeys(Data(text.utf8))
     }
@@ -21,7 +25,12 @@ final class StrictJSONTests: XCTestCase {
     func testDuplicatesAreRefusedAtAnyDepth() {
         XCTAssertFalse(check(#"{"a":1,"a":2}"#))
         XCTAssertFalse(check(#"{"x":[{"a":1,"b":2,"a":3}]}"#))
-        XCTAssertFalse(check(#"{"a_b":1,"a_b":2}"#), "Escapes are compared after unescaping.")
+        XCTAssertFalse(check(#"{"a_b":1,"a_b":2}"#))
+        let escaped = #"{"a_b":1,"a"# + Self.escapedUnderscore + #"b":2}"#
+        XCTAssertEqual(Array(escaped.utf8).count, Array(#"{"a_b":1,"a_b":2}"#.utf8).count + 5, "The fixture must hold the six-byte escape.")
+        XCTAssertTrue(Data(escaped.utf8).range(of: Data([0x5C, 0x75, 0x30, 0x30, 0x35, 0x66])) != nil)
+        XCTAssertFalse(check(escaped), "Escapes are compared after unescaping.")
+        XCTAssertTrue(check(#"{"a_b":1,"a"# + Self.escapedUnderscore + #"c":2}"#), "A distinct escaped name is fine.")
     }
 
     func testMalformedInputIsRefused() {

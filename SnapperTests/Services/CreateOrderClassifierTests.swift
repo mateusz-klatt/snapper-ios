@@ -55,7 +55,8 @@ final class CreateOrderClassifierTests: XCTestCase {
         Row(name: "other error", attempt: .failure(.other), first: .unknown, retry: .unknown),
         Row(name: "never sent", attempt: .failure(.notSent), first: .notSent, retry: .unknown),
         Row(name: "409 other code, malformed message", attempt: response(409, #"{"detail":{"error_code":"plan_conflict","message":42}}"#), first: .rejected, retry: .unknown),
-        Row(name: "409 non-string code", attempt: response(409, #"{"detail":{"error_code":42,"message":"x"}}"#), first: .rejected, retry: .unknown),
+        Row(name: "409 non-string code", attempt: response(409, #"{"detail":{"error_code":42,"message":"x"}}"#), first: .unknown, retry: .unknown),
+        Row(name: "409 object code", attempt: response(409, #"{"detail":{"error_code":{"x":1}}}"#), first: .unknown, retry: .unknown),
         Row(name: "409 null code", attempt: response(409, #"{"detail":{"error_code":null,"message":"x"}}"#), first: .alreadySubmitted, retry: .alreadySubmitted),
         Row(name: "409 reused, malformed message", attempt: response(409, #"{"detail":{"error_code":"idempotency_key_reused","message":[1]}}"#), first: .alreadySubmitted, retry: .alreadySubmitted),
     ]

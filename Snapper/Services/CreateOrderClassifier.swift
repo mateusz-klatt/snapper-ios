@@ -62,7 +62,8 @@ enum CreateTransportFailure: Sendable, Equatable {
 /// ``error_code`` and ``message`` are decoded independently, so a
 /// malformed ``message`` can never hide a valid code. An ``error_code``
 /// that is present but not a string decodes as ``unreadableCode``: a
-/// code was sent, so it must not read as a bare 409.
+/// code was sent but cannot be read, so the 409 is neither a bare
+/// conflict nor a known other code, and classifies as unknown.
 struct OrderErrorDetail: Decodable, Equatable, Sendable {
     static let idempotencyKeyReused = "idempotency_key_reused"
     /// ``errorCode`` for an ``error_code`` member that is not a string.
@@ -136,6 +137,7 @@ enum CreateOrderClassifier {
     /// - 409 whose ``error_code`` is absent or ``idempotency_key_reused``,
     ///   on any attempt: already submitted. A first-attempt 409 counts
     ///   too: the client may have sent the key before without knowing.
+    ///   A 409 whose ``error_code`` is present but unreadable: unknown.
     /// - On a retry, anything else is unknown. ``caps_enforcer.guard``
     ///   runs before the insert, so a caps refusal or another 4xx on a
     ///   retry says nothing about the earlier attempt.
@@ -180,8 +182,15 @@ enum CreateOrderClassifier {
             return .created(plan)
         }
         let detail = OrderErrorDetail.decode(body)
-        if statusCode == 409, detail?.errorCode == nil || detail?.errorCode == OrderErrorDetail.idempotencyKeyReused {
-            return .alreadySubmitted
+        if statusCode == 409 {
+            switch detail?.errorCode {
+            case nil, OrderErrorDetail.idempotencyKeyReused:
+                return .alreadySubmitted
+            case OrderErrorDetail.unreadableCode:
+                return .unknown
+            default:
+                break
+            }
         }
         guard !isRetry, (400...499).contains(statusCode), ![401, 408, 425].contains(statusCode) else {
             return .unknown

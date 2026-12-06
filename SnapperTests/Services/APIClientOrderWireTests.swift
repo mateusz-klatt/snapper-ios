@@ -61,6 +61,7 @@ final class APIClientOrderWireTests: XCTestCase {
         let auth = FakeAuthService()
         let pin = SessionPin(epoch: 1, generation: 1, baseURL: spelled)
         await auth.setCurrentPin(pin)
+        await auth.setCurrentIdentity(PendingOrderFixture.identity)
         let client = APIClient(session: session, authService: auth, apiBaseURLProvider: { spelled })
         let recorder = recorder
         MockURLProtocol.requestHandler = { request in
@@ -103,6 +104,7 @@ final class APIClientOrderWireTests: XCTestCase {
         let auth = FakeAuthService()
         let otherPin = SessionPin(epoch: 7, generation: 3, baseURL: "https://backend.example/other")
         await auth.setCurrentPin(otherPin)
+        await auth.setCurrentIdentity(PendingOrderFixture.identity)
         let client = APIClient(session: session, authService: auth, apiBaseURLProvider: { "https://backend.example/other" })
         let recorder = recorder
         MockURLProtocol.requestHandler = { request in
@@ -117,6 +119,90 @@ final class APIClientOrderWireTests: XCTestCase {
         guard case .failure(.notSent) = attempt else {
             return XCTFail("Expected notSent, got \(attempt).")
         }
+    }
+
+    /// A re-login as another user on the same backend yields a current
+    /// pin; it must still not carry the first user's order.
+    func testACurrentPinOfAnotherUserSendsNothing() async throws {
+        let auth = await Self.auth()
+        await auth.setCurrentIdentity("user-0002")
+        let client = makeClient(auth: auth)
+        let recorder = recorder
+        MockURLProtocol.requestHandler = { request in
+            recorder.record(request)
+            return Self.answer(201, PendingOrderFixture.createdBody)
+        }
+        let create = try await reserve()
+
+        let attempt = await client.createOrder(create, pin: Self.pin)
+
+        XCTAssertEqual(recorder.count, 0)
+        guard case .failure(.notSent) = attempt else {
+            return XCTFail("Expected notSent, got \(attempt).")
+        }
+        let identities = await auth.createContextIdentities
+        XCTAssertEqual(identities, [PendingOrderFixture.identity])
+    }
+
+    func testAUserChangeBeforeTheReplaySendsNoReplay() async throws {
+        let auth = await Self.auth(nextToken: "fresh")
+        await auth.setRefreshBarrier { await auth.setCurrentIdentity("user-0002") }
+        let client = makeClient(auth: auth)
+        let recorder = recorder
+        MockURLProtocol.requestHandler = { request in
+            recorder.record(request)
+            return MockURLProtocol.errorResponse(statusCode: 401, message: "Token expired")
+        }
+        let create = try await reserve()
+
+        let attempt = await client.createOrder(create, pin: Self.pin)
+
+        XCTAssertEqual(recorder.count, 1, "The replay is checked against the user too.")
+        guard case .failure(.superseded) = attempt, case .unknown = CreateOrderClassifier.classifyCreate(attempt, isRetry: false) else {
+            return XCTFail("Expected an unknown superseded replay, got \(attempt).")
+        }
+    }
+
+    /// One token, one attempt: a second use sends nothing, even after
+    /// the first use was refused before sending. A new attempt needs a
+    /// rearm.
+    func testReusingATokenSendsNothing() async throws {
+        let auth = await Self.auth()
+        let client = makeClient(auth: auth)
+        let recorder = recorder
+        MockURLProtocol.requestHandler = { request in
+            recorder.record(request)
+            return Self.answer(503, Data())
+        }
+        let store = PendingOrderStore(root: root)
+        let reserved = try await store.reserveIfEmpty(PendingOrderFixture.record())
+        let create = try XCTUnwrap(reserved)
+
+        let first = await client.createOrder(create, pin: Self.pin)
+        let reused = await client.createOrder(create, pin: Self.pin)
+
+        XCTAssertEqual(recorder.count, 1, "A spent token must not send again.")
+        guard case .response(503, _) = first, case .failure(.notSent) = reused else {
+            return XCTFail("Expected one 503 and one refused reuse, got \(first) and \(reused).")
+        }
+
+        await auth.setSessionIsCurrent(false)
+        let rearmed = try await store.rearm(PendingOrderFixture.namespace, key: "key-1")
+        let refusedToken = try XCTUnwrap(rearmed)
+        let refused = await client.createOrder(refusedToken, pin: Self.pin)
+        await auth.setSessionIsCurrent(true)
+        let afterRefusal = await client.createOrder(refusedToken, pin: Self.pin)
+
+        XCTAssertEqual(recorder.count, 1)
+        guard case .failure(.notSent) = refused, case .failure(.notSent) = afterRefusal else {
+            return XCTFail("A token spent on a refused attempt stays spent.")
+        }
+
+        let next = try await store.rearm(PendingOrderFixture.namespace, key: "key-1")
+        let nextToken = try XCTUnwrap(next)
+        _ = await client.createOrder(nextToken, pin: Self.pin)
+        XCTAssertEqual(recorder.count, 2, "A rearmed token sends.")
+        XCTAssertTrue(nextToken.isRetry)
     }
 
     func testTheReplayAfterA401SendsTheSameBytesUnderTheSameBinding() async throws {
@@ -141,6 +227,8 @@ final class APIClientOrderWireTests: XCTestCase {
         XCTAssertEqual(recorder.handlesCookies, [false, false])
         let refreshPins = await auth.refreshPins
         XCTAssertEqual(refreshPins, [Self.pin])
+        let identities = await auth.createContextIdentities
+        XCTAssertEqual(identities, [PendingOrderFixture.identity, PendingOrderFixture.identity], "Both sends check the user.")
         guard case .created = CreateOrderClassifier.classifyCreate(attempt, isRetry: false) else {
             return XCTFail("Expected created, got \(attempt).")
         }
@@ -204,8 +292,11 @@ final class APIClientOrderWireTests: XCTestCase {
             (.redirectRefused, .redirectRefused),
             (.failed, .sessionExpired),
         ]
-        let create = try await reserve()
+        let store = PendingOrderStore(root: root)
+        _ = try await store.reserveIfEmpty(PendingOrderFixture.record())
         for (refresh, expected) in cases {
+            let rearmed = try await store.rearm(PendingOrderFixture.namespace, key: "key-1")
+            let create = try XCTUnwrap(rearmed, "Each attempt needs its own token.")
             let auth = await Self.auth()
             await auth.setNextOutcome(refresh)
             let client = makeClient(auth: auth)
@@ -220,7 +311,7 @@ final class APIClientOrderWireTests: XCTestCase {
                 continue
             }
             XCTAssertEqual(failure, expected)
-            guard case .unknown = CreateOrderClassifier.classifyCreate(attempt, isRetry: false) else {
+            guard case .unknown = CreateOrderClassifier.classifyCreate(attempt, isRetry: create.isRetry) else {
                 XCTFail("\(refresh) must classify as unknown.")
                 continue
             }
@@ -293,6 +384,7 @@ final class APIClientOrderWireTests: XCTestCase {
         let pin = SessionPin(epoch: 1, generation: 1, baseURL: base)
         let auth = FakeAuthService()
         await auth.setCurrentPin(pin)
+        await auth.setCurrentIdentity(PendingOrderFixture.identity)
         let realSession = URLSession(configuration: .ephemeral)
         defer { realSession.invalidateAndCancel() }
         let client = APIClient(session: realSession, authService: auth, apiBaseURLProvider: { base })
@@ -312,6 +404,7 @@ final class APIClientOrderWireTests: XCTestCase {
     private static func auth(nextToken: String? = nil) async -> FakeAuthService {
         let auth = FakeAuthService(nextToken: nextToken)
         await auth.setCurrentPin(pin)
+        await auth.setCurrentIdentity(PendingOrderFixture.identity)
         return auth
     }
 

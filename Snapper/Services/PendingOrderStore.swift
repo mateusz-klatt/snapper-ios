@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// What a namespace's slot holds.
 enum PendingOrderSlot: Equatable, Sendable {
@@ -63,27 +64,48 @@ struct FullFsyncSyncer: DurableSyncing {
     }
 }
 
-/// Permission to send one create: the namespace, key and exact wire of
-/// a record the store has just written durably. Only the store can mint
-/// one, from ``PendingOrderStore/reserveIfEmpty(_:)`` for a first send
-/// or ``PendingOrderStore/rearm(_:key:)`` for a retry, and
+/// Permission to send one create, ONCE: the namespace, key and exact
+/// wire of a record the store has just written durably.
+///
+/// Only the store can mint one, from
+/// ``PendingOrderStore/reserveIfEmpty(_:)`` for a first send or
+/// ``PendingOrderStore/rearm(_:key:)`` for a retry, and
 /// ``APIClient/createOrder(_:pin:)`` accepts nothing else. A record that
 /// was merely loaded (for example one left behind by a write whose
 /// directory sync failed) can therefore never be sent without a fresh
-/// durable rewrite first.
-struct DurableCreate: Equatable, Sendable {
+/// durable rewrite. The token is spent by its first use: one token is
+/// one logical attempt (its internal 401 replay included), so a lost
+/// response can never be followed by a second send that still claims to
+/// be a first attempt, whose refusal would wrongly read as definitive.
+final class DurableCreate: Sendable {
     let namespace: PendingOrderNamespace
     let idempotencyKey: String
     let wire: Data
     /// Whether an earlier attempt with this key may have reached the
     /// backend; pass it to ``CreateOrderClassifier/classifyCreate(_:isRetry:)``.
     let isRetry: Bool
+    private let spent = Mutex(false)
 
     fileprivate init(record: PendingOrderRecord, isRetry: Bool) {
         self.namespace = PendingOrderNamespace(record: record)
         self.idempotencyKey = record.idempotencyKey
         self.wire = record.wire
         self.isRetry = isRetry
+    }
+
+    /// Spend the token. Returns `true` exactly once; every later call,
+    /// from any thread, returns `false`.
+    func consume() -> Bool {
+        spent.withLock { spent in
+            guard !spent else { return false }
+            spent = true
+            return true
+        }
+    }
+
+    /// Whether ``consume()`` has already succeeded.
+    var isSpent: Bool {
+        spent.withLock { $0 }
     }
 }
 
@@ -99,9 +121,14 @@ struct DurableCreate: Equatable, Sendable {
 /// the record holds order parameters, not credentials (plan section 6.2).
 ///
 /// Every write is ``open(tmp)`` → write all → full sync → ``rename`` →
-/// full sync of ``orders/`` → full sync of ``root``, and any failing
-/// step throws. A directory the write had to create also gets its
-/// parent synced, up to the first ancestor that already existed. A throw
+/// a full sync of EVERY directory from ``orders/`` up to and including
+/// ``anchor`` (``root``'s parent by default: ``Library``, which the
+/// system creates and the store never does), and any failing step
+/// throws. The whole chain is synced on every write, not only after
+/// creating a directory, so a directory whose ``mkdir`` succeeded but
+/// whose parent sync failed is made durable by the next write, also
+/// after a relaunch. The store creates nothing above ``anchor``; a
+/// missing anchor fails the write. A throw
 /// after the rename may leave the new record in place; a later load
 /// shows it as an intent that may have been sent, and it can only be
 /// sent again after ``rearm(_:key:)`` rewrites it durably.
@@ -124,12 +151,20 @@ actor PendingOrderStore {
     /// ``protect`` applies the Data Protection class to ``orders/`` and
     /// to each slot file before it is renamed into place; it is a seam
     /// because the simulator neither enforces nor reports the class.
+    /// ``anchor`` is the existing ancestor of ``root`` the sync chain
+    /// ends at; it defaults to ``root``'s parent.
     init(
         root: URL,
+        anchor: URL? = nil,
         syncer: DurableSyncing = FullFsyncSyncer(),
         protect: @escaping @Sendable (URL) throws -> Void = PendingOrderFiles.applyProtection
     ) {
-        files = PendingOrderFiles(root: root, syncer: syncer, protect: protect)
+        files = PendingOrderFiles(
+            root: root,
+            anchor: anchor ?? root.deletingLastPathComponent(),
+            syncer: syncer,
+            protect: protect
+        )
     }
 
     /// The ``orders/`` directory the slots live in.
@@ -146,9 +181,12 @@ actor PendingOrderStore {
 
     /// Persist ``record`` if its namespace's slot is empty and return the
     /// permission to send it once. Returns `nil`, and writes nothing,
-    /// when the slot holds a record or an unreadable file. Throws when
-    /// ``record`` does not verify or the write fails; nothing may be sent
-    /// then.
+    /// when the slot holds a record or an unreadable file. Throws
+    /// ``PendingOrderStoreError/invalidRecord``, writing nothing, when
+    /// ``record`` does not verify, including when its backend is not an
+    /// already-normalized ``http``/``https`` URL with a host, so an
+    /// undispatchable backend never occupies a slot. Throws when the
+    /// write fails; nothing may be sent then.
     func reserveIfEmpty(_ record: PendingOrderRecord) async throws -> DurableCreate? {
         guard PendingOrderFiles.verifies(record) else {
             throw PendingOrderStoreError.invalidRecord
@@ -273,15 +311,35 @@ struct PendingOrderFiles: Sendable {
     static let protectionClass = FileProtectionType.completeUntilFirstUserAuthentication
 
     let root: URL
+    let anchor: URL
     let ordersDirectory: URL
+    /// ``orders/``, ``root``, ..., ``anchor``: every directory a write
+    /// syncs, bottom-up.
+    let directoryChain: [URL]
     let syncer: DurableSyncing
     let protect: @Sendable (URL) throws -> Void
 
-    init(root: URL, syncer: DurableSyncing, protect: @escaping @Sendable (URL) throws -> Void) {
+    init(root: URL, anchor: URL, syncer: DurableSyncing, protect: @escaping @Sendable (URL) throws -> Void) {
         self.root = root
-        self.ordersDirectory = root.appendingPathComponent("orders", isDirectory: true)
+        self.anchor = anchor.standardizedFileURL
+        let orders = root.appendingPathComponent("orders", isDirectory: true)
+        self.ordersDirectory = orders
+        self.directoryChain = Self.chain(from: orders.standardizedFileURL, to: anchor.standardizedFileURL)
         self.syncer = syncer
         self.protect = protect
+    }
+
+    /// ``directory`` and each parent up to and including ``anchor``. Stops
+    /// at the file-system root if ``anchor`` is not an ancestor.
+    static func chain(from directory: URL, to anchor: URL) -> [URL] {
+        var chain: [URL] = []
+        var cursor = directory
+        while cursor.path != anchor.path, cursor.pathComponents.count > 1 {
+            chain.append(cursor)
+            cursor = cursor.deletingLastPathComponent().standardizedFileURL
+        }
+        chain.append(cursor)
+        return chain
     }
 
     /// Give ``url`` the ``protectionClass``.
@@ -319,12 +377,17 @@ struct PendingOrderFiles: Sendable {
         return PendingOrderDigest.sha256Hex(Data(material.utf8))
     }
 
-    /// Whether ``record``'s wire hashes to its ``wireSha256``, has no
+    /// Whether ``record``'s backend is already in normalized form (an
+    /// ``http``/``https`` URL with a host, see
+    /// ``PendingOrderNamespace/normalizedBackend(_:)``) and its identity
+    /// is not empty, its wire hashes to its ``wireSha256``, has no
     /// duplicate JSON key anywhere (so no reader can pick another
     /// ``payload``, wallet or key than the one checked here), and
     /// carries the record's key and wallet.
     static func verifies(_ record: PendingOrderRecord) -> Bool {
-        guard let wire = record.verifiedWire,
+        guard !record.identity.isEmpty,
+              PendingOrderNamespace.normalizedBackend(record.backend) == record.backend,
+              let wire = record.verifiedWire,
               StrictJSON.isFreeOfDuplicateKeys(wire),
               let keys = try? JSONDecoder().decode(WireKeys.self, from: wire) else {
             return false
@@ -402,21 +465,20 @@ struct PendingOrderFiles: Sendable {
             throw PendingOrderStoreError.io(operation: "rename", errno: errno)
         }
         renamed = true
-        try syncDirectory(ordersDirectory)
-        try syncDirectory(root)
+        for directory in directoryChain {
+            try syncDirectory(directory)
+        }
     }
 
-    /// Create ``orders/`` (and ``root``) when missing, sync the parent
-    /// of every directory created here so the new entries survive power
-    /// loss, and (re)apply the protection class and the backup exclusion
-    /// every time, so a directory created by an older build is brought in
-    /// line.
+    /// Create ``orders/`` and any missing directory between it and
+    /// ``anchor`` (never above it: a missing anchor throws), and (re)apply
+    /// the protection class and the backup exclusion every time, so a
+    /// directory created by an older build is brought in line. The new
+    /// entries become durable through the chain sync at the end of every
+    /// write.
     private func prepareDirectory() throws {
-        var missing: [URL] = []
-        var cursor = ordersDirectory.standardizedFileURL
-        while !FileManager.default.fileExists(atPath: cursor.path), cursor.pathComponents.count > 1 {
-            missing.append(cursor)
-            cursor = cursor.deletingLastPathComponent()
+        guard FileManager.default.fileExists(atPath: anchor.path) else {
+            throw PendingOrderStoreError.io(operation: "anchor", errno: ENOENT)
         }
         try FileManager.default.createDirectory(
             at: ordersDirectory,
@@ -424,9 +486,6 @@ struct PendingOrderFiles: Sendable {
             attributes: [.protectionKey: Self.protectionClass]
         )
         try protect(ordersDirectory)
-        for directory in missing.reversed() {
-            try syncDirectory(directory.deletingLastPathComponent())
-        }
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         var directory = ordersDirectory

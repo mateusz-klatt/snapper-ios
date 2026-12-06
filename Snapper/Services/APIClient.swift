@@ -191,6 +191,7 @@ final class APIClient: Sendable, APIClientProtocol {
     /// The persisted create's binding; see ``transport``.
     private struct BoundCreate: Sendable {
         let pin: SessionPin
+        let identity: String
         let wire: Data
     }
 
@@ -198,8 +199,10 @@ final class APIClient: Sendable, APIClientProtocol {
     /// returns the pin together with the URL and CSRF token (and, for a
     /// bound create, the Cookie header), so no session change can slip
     /// in between them. A replay carries the original request's pin and
-    /// is built only while that pin is still current; so is a bound
-    /// create's first send, with its expected pin. Other calls leave
+    /// is built only while that pin is still current. A bound create's
+    /// first send AND its replay are built only while its expected pin
+    /// is current AND the signed-in user is the record's namespace user,
+    /// in one ``createContext`` step. Other calls leave
     /// cookies to URLSession's automatic handling, from the same jar the
     /// CSRF token is read from.
     private func requestContext(
@@ -215,17 +218,25 @@ final class APIClient: Sendable, APIClientProtocol {
             clientBaseURL: apiBaseURLProvider
         )
         target.bindsSession = bound != nil
+        if let bound {
+            let context = await authService.createContext(
+                for: target,
+                ifCurrent: pin ?? bound.pin,
+                identity: bound.identity
+            )
+            guard let context else {
+                if pin != nil {
+                    throw CancellationError()
+                }
+                throw CreateNotSent()
+            }
+            return context
+        }
         if let pin {
             guard let replay = await authService.replayContext(for: target, ifCurrent: pin) else {
                 throw CancellationError()
             }
             return replay
-        }
-        if let bound {
-            guard let pinned = await authService.replayContext(for: target, ifCurrent: bound.pin) else {
-                throw CreateNotSent()
-            }
-            return pinned
         }
         return await authService.requestContext(for: target)
     }
@@ -610,19 +621,25 @@ final class APIClient: Sendable, APIClientProtocol {
     /// ``CreateOrderClassifier/classifyCreate(_:isRetry:)``.
     ///
     /// ``create`` comes only from ``PendingOrderStore``, after a durable
-    /// write. ``pin`` is the session the record was reserved under:
-    /// nothing is sent (``CreateTransportFailure/notSent``) unless its
-    /// backend normalizes to the record's namespace and it is still the
-    /// current session when the request is built, so an account or
-    /// backend switch after the reserve can never carry the order out
-    /// under another session's credentials. The request goes to the
-    /// normalized backend the slot is keyed on, with the Cookie header
-    /// captured together with the pin, the stored bytes as its body and
-    /// no redirect followed; the 401 replay forwards the same bytes
-    /// under the same binding. ``createOrder(command:)`` stays for the
-    /// paths that do not persist an intent yet.
+    /// write, and is spent here: one token is one logical attempt (its
+    /// internal 401 replay included), and a spent token sends nothing
+    /// (``CreateTransportFailure/notSent``); another attempt needs
+    /// ``PendingOrderStore/rearm(_:key:)``.
+    ///
+    /// ``pin`` is the session the record was reserved under. Nothing is
+    /// sent unless its backend normalizes to the record's namespace and,
+    /// in one step for the first send and again for the replay, it is
+    /// still the current session AND the signed-in user is the record's
+    /// namespace user. So neither an account switch nor a re-login as
+    /// someone else after the reserve can carry the order out under
+    /// another user's credentials. The request goes to the normalized
+    /// backend the slot is keyed on, with the Cookie header captured in
+    /// that same step, the stored bytes as its body and no redirect
+    /// followed. ``createOrder(command:)`` stays for the paths that do
+    /// not persist an intent yet.
     func createOrder(_ create: DurableCreate, pin: SessionPin) async -> CreateAttempt {
-        guard PendingOrderNamespace.normalizedBackend(pin.baseURL) == create.namespace.backend else {
+        guard create.consume(),
+              PendingOrderNamespace.normalizedBackend(pin.baseURL) == create.namespace.backend else {
             return .failure(.notSent)
         }
         do {
@@ -630,7 +647,7 @@ final class APIClient: Sendable, APIClientProtocol {
                 endpoint: AppConfig.Endpoints.orders,
                 method: "POST",
                 body: nil,
-                bound: BoundCreate(pin: pin, wire: create.wire)
+                bound: BoundCreate(pin: pin, identity: create.namespace.identity, wire: create.wire)
             )
             return .response(statusCode: statusCode, body: data)
         } catch {

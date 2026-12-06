@@ -310,6 +310,28 @@ final class PendingOrderStoreTests: XCTestCase {
         XCTAssertEqual(queryAndFragment.backend, "https://backend.example/api")
         XCTAssertNil(PendingOrderNamespace(baseURL: PendingOrderFixture.backendURL, identity: ""))
         XCTAssertNil(PendingOrderNamespace(baseURL: "/relative/only", identity: "u"))
+        for invalid in ["ftp://backend.example/api", "https:///api", "mailto:ops@backend.example", "file:///tmp/api", "backend.example/api"] {
+            XCTAssertNil(PendingOrderNamespace(baseURL: invalid, identity: "u"), invalid)
+        }
+    }
+
+    /// Escapes are decoded BEFORE dot segments are removed, so an encoded
+    /// ``..`` cannot survive as a segment a proxy would resolve later.
+    func testEncodedDotSegmentsAreRemovedAfterDecoding() {
+        let expectations = [
+            "https://backend.example/a/%2e%2e/b": "https://backend.example/b",
+            "https://backend.example/a/%2E%2E/b": "https://backend.example/b",
+            "https://backend.example/a/./b": "https://backend.example/a/b",
+            "https://backend.example/a/.%2e/b": "https://backend.example/b",
+            "https://backend.example/a/%2E./b/%2e/": "https://backend.example/b",
+            "https://backend.example/a/b/..": "https://backend.example/a",
+            "https://backend.example/%2e%2e/%2e%2e/b": "https://backend.example/b",
+            "https://backend.example/a/%2e%2ex/b": "https://backend.example/a/..x/b",
+        ]
+        for (input, expected) in expectations {
+            XCTAssertEqual(PendingOrderNamespace.normalizedBackend(input), expected, input)
+        }
+        XCTAssertEqual(PendingOrderNamespace.removingDotSegments("relative/../x"), "relative/../x")
     }
 
     /// RFC 3986 section 6.2.2: unreserved characters are decoded, other
@@ -365,6 +387,10 @@ final class PendingOrderStoreTests: XCTestCase {
             "https://backend.example/a%70i/",
             "https://backend.example/x/../api",
             "https://backend.example/./api",
+            "https://backend.example/x/%2e%2e/api",
+            "https://backend.example/x/%2E%2E/api",
+            "https://backend.example/x/.%2E/api",
+            "https://backend.example/%2e/api",
         ]
 
         for spelling in spellings {
@@ -436,11 +462,13 @@ final class PendingOrderStoreTests: XCTestCase {
         let calls = syncer.calls
         XCTAssertEqual(
             calls.map(\.target),
-            [.root, .root, .file, .orders, .root, .file, .orders, .root, .orders],
-            "The first write also syncs the parents of the directories it created."
+            [.file, .orders, .root, .root, .file, .orders, .root, .root, .orders],
+            "Every write syncs the file, then orders/, root and the anchor; a delete syncs orders/."
         )
-        XCTAssertEqual(calls[0].path, root.deletingLastPathComponent().standardizedFileURL.path)
-        XCTAssertEqual(calls[1].path, root.standardizedFileURL.path)
+        XCTAssertEqual(calls[2].path, root.standardizedFileURL.path)
+        XCTAssertEqual(calls[3].path, root.deletingLastPathComponent().standardizedFileURL.path)
+        XCTAssertEqual(calls[6].path, root.standardizedFileURL.path, "The chain is synced again on a write to existing directories.")
+        XCTAssertEqual(calls[7].path, root.deletingLastPathComponent().standardizedFileURL.path)
         XCTAssertTrue(calls.filter { $0.target == .file }.allSatisfy { $0.path.hasPrefix(orders + "/.") })
         XCTAssertTrue(calls.allSatisfy { !$0.onMainThread }, "Store I/O must never run on the main thread.")
     }
@@ -523,20 +551,97 @@ final class PendingOrderStoreTests: XCTestCase {
         XCTAssertEqual(slot, .record(record))
     }
 
-    func testCreatingDeepDirectoriesSyncsEveryNewParent() async throws {
+    func testEveryWriteSyncsTheWholeChainUpToTheAnchor() async throws {
+        let anchor = root
         let deep = root.appendingPathComponent("a/b", isDirectory: true)
+        try FileManager.default.createDirectory(at: anchor, withIntermediateDirectories: true)
         let syncer = RecordingSyncer()
-        let store = PendingOrderStore(root: deep, syncer: syncer)
+        let store = PendingOrderStore(root: deep, anchor: anchor, syncer: syncer)
 
         _ = try await store.reserveIfEmpty(PendingOrderFixture.record())
 
-        let parents = Array(syncer.calls.prefix(4).map(\.path))
-        XCTAssertEqual(parents, [
-            root.deletingLastPathComponent().standardizedFileURL.path,
-            root.standardizedFileURL.path,
-            root.appendingPathComponent("a").standardizedFileURL.path,
+        XCTAssertEqual(Array(syncer.calls.dropFirst().map(\.path)), [
+            deep.appendingPathComponent("orders").standardizedFileURL.path,
             deep.standardizedFileURL.path,
+            root.appendingPathComponent("a").standardizedFileURL.path,
+            anchor.standardizedFileURL.path,
         ])
+    }
+
+    /// The directories exist after a ``mkdir`` whose write then failed;
+    /// the retried reserve must still sync the whole chain, because the
+    /// first attempt never made those entries durable.
+    func testARetriedReserveAfterAFailedSyncStillSyncsTheWholeChain() async throws {
+        let failing = PendingOrderStore(root: root, syncer: RecordingSyncer(failing: .file))
+        do {
+            _ = try await failing.reserveIfEmpty(PendingOrderFixture.record())
+            XCTFail("The first reserve must fail.")
+        } catch {
+            XCTAssertEqual(error as? PendingOrderStoreError, .syncFailed(errno: EIO))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: failing.ordersDirectory.path), "mkdir succeeded.")
+        let syncer = RecordingSyncer()
+        let store = PendingOrderStore(root: root, syncer: syncer)
+
+        let retried = try await store.reserveIfEmpty(PendingOrderFixture.record())
+
+        XCTAssertNotNil(retried)
+        XCTAssertEqual(syncer.calls.map(\.path).dropFirst(), [
+            store.ordersDirectory.standardizedFileURL.path,
+            root.standardizedFileURL.path,
+            root.deletingLastPathComponent().standardizedFileURL.path,
+        ])
+    }
+
+    func testAMissingAnchorFailsTheWriteAndCreatesNothing() async throws {
+        let anchor = root.appendingPathComponent("missing", isDirectory: true)
+        let store = PendingOrderStore(root: anchor.appendingPathComponent("support"), anchor: anchor)
+
+        do {
+            _ = try await store.reserveIfEmpty(PendingOrderFixture.record())
+            XCTFail("The store must not create directories above its anchor.")
+        } catch {
+            XCTAssertEqual(error as? PendingOrderStoreError, .io(operation: "anchor", errno: ENOENT))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: anchor.path))
+    }
+
+    func testAnUndispatchableBackendNeverCreatesASlot() async throws {
+        let store = PendingOrderStore(root: root)
+        for backend in ["ftp://backend.example/api", "https://Backend.Example/api", "https://backend.example/api/", "not a url"] {
+            let record = try Self.record(withBackend: backend)
+
+            do {
+                _ = try await store.reserveIfEmpty(record)
+                XCTFail("Reserve must refuse backend \(backend).")
+            } catch {
+                XCTAssertEqual(error as? PendingOrderStoreError, .invalidRecord, backend)
+            }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.ordersDirectory.path), "Nothing may be written.")
+    }
+
+    func testATokenIsSpentOnce() async throws {
+        let store = PendingOrderStore(root: root)
+        let token = try await store.reserveIfEmpty(PendingOrderFixture.record())
+        let create = try XCTUnwrap(token)
+
+        XCTAssertFalse(create.isSpent)
+        XCTAssertTrue(create.consume())
+        XCTAssertFalse(create.consume())
+        XCTAssertTrue(create.isSpent)
+        let rearmed = try await store.rearm(PendingOrderFixture.namespace, key: "key-1")
+        XCTAssertEqual(rearmed?.isSpent, false, "A rearm mints a fresh token for the next attempt.")
+    }
+
+    /// ``PendingOrderFixture.record()`` with its stored backend replaced,
+    /// built through ``Codable`` because the namespace initializer refuses
+    /// such backends.
+    private static func record(withBackend backend: String) throws -> PendingOrderRecord {
+        let encoded = try JSONEncoder().encode(PendingOrderFixture.record())
+        var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        object["backend"] = backend
+        return try JSONDecoder().decode(PendingOrderRecord.self, from: JSONSerialization.data(withJSONObject: object))
     }
 
     func testDuplicateKeysInTheWireAreRefused() async throws {
@@ -545,8 +650,11 @@ final class PendingOrderStoreTests: XCTestCase {
             #"{"payload":{"wallet_public_id":"wallet-1","wallet_public_id":"wallet-2","idempotency_key":"key-1"}}"#,
             #"{"payload":{"wallet_public_id":"wallet-1","idempotency_key":"key-1","idempotency_key":"key-2"}}"#,
             #"{"payload":{"wallet_public_id":"wallet-1","idempotency_key":"key-1"},"payload":{"wallet_public_id":"wallet-2","idempotency_key":"key-1"}}"#,
-            #"{"payload":{"wallet_public_id":"wallet-1","wallet_public_id":"wallet-2","idempotency_key":"key-1"}}"#,
+            #"{"payload":{"wallet_public_id":"wallet-1","wallet"#
+                + Self.escapedUnderscore
+                + #"public_id":"wallet-2","idempotency_key":"key-1"}}"#,
         ]
+        XCTAssertTrue(Data(duplicates[3].utf8).range(of: Data([0x5C, 0x75, 0x30, 0x30, 0x35, 0x66])) != nil, "The fixture must hold a real JSON escape.")
 
         for wire in duplicates {
             do {
@@ -615,6 +723,11 @@ final class PendingOrderStoreTests: XCTestCase {
         )
     }
 
+
+    /// The six bytes of the JSON escape for ``_`` (backslash, ``u005f``),
+    /// built from the backslash's code point so no tool or compiler step
+    /// can unescape the fixture before the scanner sees it.
+    static let escapedUnderscore = String(UnicodeScalar(UInt8(0x5C))) + "u005f"
 
     private func slotURL(_ namespace: PendingOrderNamespace) -> URL {
         root.appendingPathComponent("orders", isDirectory: true).appendingPathComponent(namespace.fileName)

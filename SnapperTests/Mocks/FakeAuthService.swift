@@ -89,6 +89,22 @@ actor FakeAuthService: AuthRefreshing {
         RequestContext(pin: currentPin, baseURL: target.clientBaseURL(), target: target)
     }
 
+    /// The signed-in user's public ID ``createContext`` checks against.
+    var currentIdentity: String?
+
+    func setCurrentIdentity(_ identity: String?) {
+        currentIdentity = identity
+    }
+
+    /// Identities passed to ``createContext(for:ifCurrent:identity:)``.
+    var createContextIdentities: [String] = []
+
+    func createContext(for target: RequestTarget, ifCurrent pin: SessionPin, identity: String) async -> RequestContext? {
+        createContextIdentities.append(identity)
+        guard currentIdentity == identity else { return nil }
+        return await replayContext(for: target, ifCurrent: pin)
+    }
+
     func replayContext(for target: RequestTarget, ifCurrent pin: SessionPin) async -> RequestContext? {
         guard await isSessionCurrent(pin) else { return nil }
         return RequestContext(pin: pin, baseURL: target.clientBaseURL(), target: target)

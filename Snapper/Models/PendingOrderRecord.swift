@@ -18,8 +18,10 @@ struct PendingOrderNamespace: Hashable, Sendable {
     let identity: String
 
     /// Namespace for the backend at ``baseURL`` and the user
-    /// ``identity``, or `nil` when ``baseURL`` has no origin or
-    /// ``identity`` is empty.
+    /// ``identity``, or `nil` when ``baseURL`` is not an absolute
+    /// ``http``/``https`` URL with a host (see ``normalizedBackend(_:)``)
+    /// or ``identity`` is empty. Callers build the namespace before
+    /// reserving, so an undispatchable backend never gets a slot.
     init?(baseURL: String, identity: String) {
         guard !identity.isEmpty, let backend = Self.normalizedBackend(baseURL) else {
             return nil
@@ -29,29 +31,61 @@ struct PendingOrderNamespace: Hashable, Sendable {
     }
 
     /// The full base URL in one canonical spelling (RFC 3986 section
-    /// 6.2.2): scheme and host lowercased (an IPv6 host in its canonical,
-    /// bracketed form), the scheme's default port dropped, dot segments
-    /// removed, percent-encoded unreserved characters decoded and every
-    /// other percent-encoding upper-cased, the trailing slash stripped,
-    /// and any query or fragment dropped.
+    /// 6.2.2), or `nil` when ``baseURL`` is not an absolute ``http`` or
+    /// ``https`` URL with a host.
+    ///
+    /// Scheme and host are lowercased (an IPv6 host in its canonical,
+    /// bracketed form) and the scheme's default port is dropped. In the
+    /// path, percent-encoded unreserved characters are decoded FIRST and
+    /// every other percent-encoding is upper-cased, THEN dot segments
+    /// are removed, so ``/a/%2e%2e/b``, ``/a/%2E%2E/b`` and ``/a/../b``
+    /// all become ``/b``. The trailing slash is stripped and any query,
+    /// fragment or user info is dropped.
     ///
     /// Two backends on one origin with different paths get different
     /// slots, while ``https://HOST:443/api/`` and ``https://host/%61pi``
     /// share one with ``https://host/api``. The persisted create route
     /// sends to exactly this string plus the endpoint (see
     /// ``RequestTarget/bindsSession``), so the slot and the request can
-    /// never name two different spellings of the backend. Returns `nil`
-    /// when ``baseURL`` has no origin.
+    /// never name two different spellings of the backend.
     static func normalizedBackend(_ baseURL: String) -> String? {
-        guard let url = URL(string: baseURL)?.standardized,
+        guard let url = URL(string: baseURL),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
               let origin = SameOriginRedirectPolicy.Origin(url) else {
             return nil
         }
-        var path = normalizedPercentEncoding(url.path(percentEncoded: true))
+        var path = removingDotSegments(normalizedPercentEncoding(url.path(percentEncoded: true)))
         while path.hasSuffix("/") {
             path.removeLast()
         }
-        return origin.serialized + path
+        let normalized = origin.serialized + path
+        guard URL(string: normalized)?.host() != nil else {
+            return nil
+        }
+        return normalized
+    }
+
+    /// ``path`` without ``.`` and ``..`` segments (RFC 3986 section
+    /// 5.2.4). A ``..`` above the root is dropped. Runs after percent
+    /// decoding, so encoded dots are removed too.
+    static func removingDotSegments(_ path: String) -> String {
+        guard path.hasPrefix("/") else { return path }
+        let segments = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+        var output: [Substring] = []
+        for (index, segment) in segments.enumerated() {
+            let isLast = index == segments.count - 1
+            switch segment {
+            case ".":
+                if isLast { output.append("") }
+            case "..":
+                if !output.isEmpty { output.removeLast() }
+                if isLast { output.append("") }
+            default:
+                output.append(segment)
+            }
+        }
+        return "/" + output.joined(separator: "/")
     }
 
     /// ``path`` with every ``%XX`` of an unreserved character (ALPHA,
