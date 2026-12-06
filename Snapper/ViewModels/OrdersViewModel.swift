@@ -55,15 +55,18 @@ final class OrdersViewModel {
 
     private let api: APIClientProtocol
     private let appState: AppState
+    private let submitter: OrderSubmitter
 
     private let logger = AppLogger.make(category: "OrdersViewModel")
 
     init(
         api: APIClientProtocol = APIClient.shared,
-        appState: AppState = .shared
+        appState: AppState = .shared,
+        submitter: OrderSubmitter = .shared
     ) {
         self.api = api
         self.appState = appState
+        self.submitter = submitter
     }
 
     /// Begin observing live ``WSState`` frames for debounced REST
@@ -173,10 +176,17 @@ final class OrdersViewModel {
         return appState.availableWallets.first { $0.publicId == id }
     }
 
-    /// Freeze the selected wallet and a fresh lifetime before the sheet can submit.
+    /// Whether the `+` button may open a new order: a resolved wallet
+    /// and an open create gate (no unresolved order in this session).
+    var canBeginNewOrder: Bool {
+        resolvedWallet != nil && submitter.canStartCreate
+    }
+
+    /// Freeze the selected wallet and a fresh lifetime before the sheet
+    /// can submit. Refused while the create gate is closed.
     @discardableResult
     func beginNewOrderPresentation() -> NewOrderPresentation? {
-        guard let wallet = resolvedWallet else { return nil }
+        guard let wallet = resolvedWallet, submitter.canStartCreate else { return nil }
         let presentation = NewOrderPresentation(
             id: UUID(),
             exchanges: derivedExchanges,
@@ -232,25 +242,53 @@ final class OrdersViewModel {
         return true
     }
 
-    /// Only the original active sheet may publish completion or dismiss itself.
+    /// Confirm ``review`` through the ``OrderSubmitter`` (write-ahead,
+    /// send, settle). The submitter finishes and settles the attempt
+    /// whatever happens here; this method only publishes the result, and
+    /// only while the original sheet is still presented AND the session
+    /// is still the one the order was reviewed in.
+    ///
+    /// Created ends the sheet after a reload. Unknown, already submitted
+    /// and not sent (parked) end it too: the shell banner takes over.
+    /// A refusal, a failed save or a closed gate keep the sheet open
+    /// with an error.
     @discardableResult
-    func submitNewOrder(body: CreateOrderBody, presentationID: UUID) async -> Bool {
+    func confirmNewOrder(review: OrderReview, presentationID: UUID) async -> Bool {
         guard newOrderPresentation?.id == presentationID else { return false }
         submitError = nil
-        do {
-            let command = NewOrderSheetViewModel.makeCommand(body: body)
-            _ = try await api.createOrder(command: command)
-            guard newOrderPresentation?.id == presentationID else { return false }
+        let result = await submitter.send(review)
+        guard newOrderPresentation?.id == presentationID,
+              submitter.isCurrent(review.session.namespace) else { return false }
+        let language = appState.locale.catalogLanguage
+        switch result {
+        case .created:
             guard await reload(presentationID: presentationID) else { return false }
             guard newOrderPresentation?.id == presentationID else { return false }
             endNewOrderPresentation(id: presentationID)
             return true
-        } catch {
-            guard newOrderPresentation?.id == presentationID else { return false }
-            logger.error("Failed to submit new order: \(error.localizedDescription, privacy: .public)")
-            submitError = LocaleStrings.localized("trading.order.error.submitFailed", in: appState.locale.catalogLanguage)
-            return false
+        case .alreadySubmitted, .unknown, .notSent:
+            endNewOrderPresentation(id: presentationID)
+            return true
+        case .rejected(let statusCode, let message):
+            logger.error("New order rejected with status \(statusCode, privacy: .public)")
+            submitError = Self.rejectionMessage(message, language: language)
+        case .saveFailed(let storageUnsupported):
+            submitError = LocaleStrings.localized(
+                storageUnsupported ? "trading.order.error.storageUnsupported" : "trading.order.error.saveFailed",
+                in: language
+            )
+        case .blocked:
+            submitError = LocaleStrings.localized("trading.order.error.blocked", in: language)
         }
+        return false
+    }
+
+    /// The generic refusal copy, followed by the backend's own message
+    /// when it sent one.
+    static func rejectionMessage(_ message: String?, language: CatalogLanguage) -> String {
+        let generic = LocaleStrings.localized("trading.order.error.submitFailed", in: language)
+        guard let message, !message.isEmpty else { return generic }
+        return "\(generic)\n\(message)"
     }
 
     func submitCancel(order: OrderStatus) async {

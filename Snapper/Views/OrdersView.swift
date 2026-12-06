@@ -26,6 +26,7 @@ struct OrdersView: View {
     @EnvironmentObject private var authService: AuthService
     @EnvironmentObject private var webSocketManager: WebSocketManager
     @State private var viewModel: OrdersViewModel?
+    private let submitter = OrderSubmitter.shared
 
     @State private var segment: OrdersSegment = .open
     @State private var pendingCancelOrder: OrderStatus?
@@ -124,7 +125,7 @@ struct OrdersView: View {
                         } label: {
                             Label(LocalizedStringKey("orders.newOrder.button"), systemImage: "plus.circle")
                         }
-                        .disabled(viewModel?.resolvedWallet == nil)
+                        .disabled(viewModel?.canBeginNewOrder != true)
                     }
                 }
             }
@@ -145,6 +146,9 @@ struct OrdersView: View {
                 }
             }
         }
+        .onChange(of: submitter.statusCheckRequests) { _, _ in
+            Task { await viewModel?.load() }
+        }
         .sheet(item: Self.newOrderPresentationBinding(for: viewModel)) { presentation in
             if let viewModel {
                 NewOrderSheet(
@@ -154,9 +158,10 @@ struct OrdersView: View {
                     onCancel: {
                         viewModel.endNewOrderPresentation(id: presentation.id)
                     },
-                    onSubmit: { body in
-                        await viewModel.submitNewOrder(body: body, presentationID: presentation.id)
-                    }
+                    onConfirm: { review in
+                        await viewModel.confirmNewOrder(review: review, presentationID: presentation.id)
+                    },
+                    errorMessage: { viewModel.submitError }
                 )
                 .id(presentation.id)
                 .onDisappear {

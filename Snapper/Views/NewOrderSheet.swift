@@ -19,16 +19,21 @@ import SwiftUI
 ///    so TradFi mirrors are disabled at row level).
 /// 3. User picks side / order type / quantity / optional price /
 ///    optional stop price / leverage / reduce-only toggle.
-/// 4. Submit fires the parent-injected `onSubmit` closure (which in
-///    turn calls ``APIClient.createOrder`` with provenance from
-///    ``EnvelopeMinter``). On success the sheet dismisses; on
-///    failure it stays open. Unchanged orders retain their retry
-///    key; material payload corrections start a new order attempt.
+/// 4. Review freezes the order and shows it read-only, with Confirm at
+///    the bottom of the form, away from the toolbar's Review button.
+///    Confirm arms ``NewOrderSheetViewModel/confirmArmDelay`` after the
+///    review appears and fires the parent-injected `onConfirm` closure,
+///    which persists the order before it is sent
+///    (``OrderSubmitter``). On success, or when the outcome is unknown
+///    (the shell banner takes over), the sheet dismisses; on a refusal
+///    it returns to the form. The sheet cannot be swiped away while an
+///    order is being sent.
 struct NewOrderSheet: View {
     @Environment(AppState.self) private var appState
     @State private var viewModel: NewOrderSheetViewModel
     let onCancel: () -> Void
-    let onSubmit: (CreateOrderBody) async -> Bool
+    let onConfirm: (OrderReview) async -> Bool
+    let errorMessage: () -> String?
 
     init(
         exchanges: [String],
@@ -36,16 +41,32 @@ struct NewOrderSheet: View {
         walletIsPaper: Bool,
         defaultExchange: String? = nil,
         onCancel: @escaping () -> Void,
-        onSubmit: @escaping (CreateOrderBody) async -> Bool
+        onConfirm: @escaping (OrderReview) async -> Bool,
+        errorMessage: @escaping () -> String? = { nil }
     ) {
-        _viewModel = State(initialValue: NewOrderSheetViewModel(
-            exchanges: exchanges,
-            walletPublicId: walletPublicId,
-            walletIsPaper: walletIsPaper,
-            defaultExchange: defaultExchange
-        ))
+        self.init(
+            viewModel: NewOrderSheetViewModel(
+                exchanges: exchanges,
+                walletPublicId: walletPublicId,
+                walletIsPaper: walletIsPaper,
+                defaultExchange: defaultExchange
+            ),
+            onCancel: onCancel,
+            onConfirm: onConfirm,
+            errorMessage: errorMessage
+        )
+    }
+
+    init(
+        viewModel: NewOrderSheetViewModel,
+        onCancel: @escaping () -> Void,
+        onConfirm: @escaping (OrderReview) async -> Bool,
+        errorMessage: @escaping () -> String? = { nil }
+    ) {
+        _viewModel = State(initialValue: viewModel)
         self.onCancel = onCancel
-        self.onSubmit = onSubmit
+        self.onConfirm = onConfirm
+        self.errorMessage = errorMessage
     }
 
     var body: some View {
@@ -57,101 +78,43 @@ struct NewOrderSheet: View {
                     }
                 }
 
-                Section(LocalizedStringKey("trading.order.venueSection")) {
-                    Picker(LocalizedStringKey("trading.order.exchangeLabel"), selection: $viewModel.selectedExchange) {
-                        ForEach(viewModel.exchanges, id: \.self) { exchange in
-                            Text(exchange).tag(exchange)
-                        }
-                    }
-                    Picker(LocalizedStringKey("trading.order.instrumentLabel"), selection: Binding(
-                        get: { viewModel.selectedInstrument?.instrumentPublicId ?? "" },
-                        set: { newId in
-                            viewModel.selectedInstrument = viewModel.availableInstruments.first {
-                                $0.instrumentPublicId == newId
-                            }
-                        }
-                    )) {
-                        Text(LocalizedStringKey(viewModel.isLoadingInstruments ? "common.loading" : "trading.order.selectInstrument"))
-                            .tag("")
-                        ForEach(viewModel.availableInstruments.filter { $0.canTrade }, id: \.instrumentPublicId) { row in
-                            Text(row.symbol).tag(row.instrumentPublicId)
-                        }
+                if let message = errorMessage() {
+                    Section {
+                        Text(verbatim: message)
+                            .font(.callout)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("newOrder.error")
                     }
                 }
 
-                Section(LocalizedStringKey("trading.order.orderSection")) {
-                    Picker(LocalizedStringKey("trading.order.sideLabel"), selection: $viewModel.side) {
-                        Text(LocalizedStringKey("trading.side.buy")).tag("buy")
-                        Text(LocalizedStringKey("trading.side.sell")).tag("sell")
-                    }
-                    .pickerStyle(.segmented)
+                formSections
+                    .disabled(viewModel.review != nil)
 
-                    Picker(LocalizedStringKey("trading.order.orderTypeLabel"), selection: $viewModel.orderType) {
-                        ForEach(NewOrderSheetViewModel.orderTypes, id: \.self) { type in
-                            Text(NewOrderSheetViewModel.displayName(forOrderType: type, in: appState.locale.catalogLanguage)).tag(type)
-                        }
-                    }
-
-                    HStack {
-                        Text(LocalizedStringKey("trading.order.quantityLabel"))
-                        Spacer()
-                        TextField("0.0", text: $viewModel.quantityText)
-                            .keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing)
-                            .frame(minWidth: 100)
-                    }
-
-                    if viewModel.needsPrice {
-                        HStack {
-                            Text(LocalizedStringKey("trading.order.priceLabel"))
-                            Spacer()
-                            TextField("0.0", text: $viewModel.priceText)
-                                .keyboardType(.decimalPad)
-                                .multilineTextAlignment(.trailing)
-                                .frame(minWidth: 100)
-                        }
-                    }
-
-                    if viewModel.needsStopPrice {
-                        HStack {
-                            Text(LocalizedStringKey("trading.order.stopPriceLabel"))
-                            Spacer()
-                            TextField("0.0", text: $viewModel.stopPriceText)
-                                .keyboardType(.decimalPad)
-                                .multilineTextAlignment(.trailing)
-                                .frame(minWidth: 100)
-                        }
-                    }
-                }
-
-                Section(LocalizedStringKey("trading.order.riskSection")) {
-                    HStack {
-                        Text(LocalizedStringKey("trading.order.leverageLabel"))
-                        Spacer()
-                        TextField(LocalizedStringKey("common.optional.placeholder"), text: $viewModel.leverageText)
-                            .keyboardType(.numberPad)
-                            .multilineTextAlignment(.trailing)
-                            .frame(minWidth: 80)
-                    }
-                    Toggle(LocalizedStringKey("trading.order.reduceOnlyLabel"), isOn: $viewModel.reduceOnly)
+                if let review = viewModel.review {
+                    reviewSection(review)
                 }
             }
-            .navigationTitle(LocalizedStringKey("trading.order.title"))
+            .navigationTitle(LocalizedStringKey(viewModel.review == nil ? "trading.order.title" : "trading.order.reviewTitle"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(LocalizedStringKey("trading.order.cancel"), action: onCancel)
+                        .disabled(viewModel.isSubmitting)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(LocalizedStringKey("trading.order.submit")) {
-                        Task {
-                            /// The parent checks the original presentation token before
-                            /// publishing completion or dismissing its matching sheet.
-                            _ = await viewModel.submit(via: onSubmit)
+                    if viewModel.review == nil {
+                        Button(LocalizedStringKey("trading.order.review")) {
+                            viewModel.beginReview()
                         }
+                        .accessibilityIdentifier("newOrder.review")
+                        .disabled(!viewModel.canReview)
+                    } else {
+                        Button(LocalizedStringKey("trading.order.edit")) {
+                            viewModel.editOrder()
+                        }
+                        .accessibilityIdentifier("newOrder.edit")
+                        .disabled(viewModel.isSubmitting)
                     }
-                    .accessibilityLabel(LocalizedStringKey("trading.order.accessibility.label.submitButton"))
-                    .disabled(!viewModel.canSubmit)
                 }
             }
             .overlay {
@@ -159,9 +122,163 @@ struct NewOrderSheet: View {
                     ProgressView().controlSize(.large)
                 }
             }
+            .interactiveDismissDisabled(viewModel.isSubmitting)
             .task(id: viewModel.selectedExchange) {
                 await viewModel.loadInstruments()
             }
+        }
+    }
+
+    /// The read-only summary and the Confirm button. Confirm arms only
+    /// after the review has been on screen for the arm delay.
+    private func reviewSection(_ review: OrderReview) -> some View {
+        Section(LocalizedStringKey("trading.order.reviewTitle")) {
+            ForEach(Self.reviewRows(review.body, walletLabel: review.session.scope.walletLabel, language: appState.locale.catalogLanguage), id: \.labelKey) { row in
+                LabeledContent {
+                    Text(verbatim: row.value)
+                } label: {
+                    Text(LocalizedStringKey(row.labelKey))
+                }
+            }
+            Text(LocalizedStringKey("trading.order.confirmHint"))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Button {
+                Task {
+                    _ = await viewModel.confirm(token: review.token, via: onConfirm)
+                }
+            } label: {
+                Text(LocalizedStringKey("trading.order.confirm"))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("newOrder.confirm")
+            .accessibilityLabel(LocalizedStringKey("trading.order.accessibility.label.submitButton"))
+            .disabled(!viewModel.confirmArmed || viewModel.isSubmitting)
+            .task(id: review.token) {
+                try? await Task.sleep(for: NewOrderSheetViewModel.confirmArmDelay)
+                guard !Task.isCancelled else { return }
+                viewModel.armConfirm(token: review.token)
+            }
+        }
+    }
+
+    /// One labelled line of the review.
+    struct ReviewRow: Equatable {
+        let labelKey: String
+        let value: String
+    }
+
+    /// The review's rows: instrument, side, type, quantity, the prices the
+    /// type uses, leverage and reduce-only when set, and the wallet.
+    static func reviewRows(_ body: CreateOrderBody, walletLabel: String?, language: CatalogLanguage) -> [ReviewRow] {
+        var rows = [
+            ReviewRow(labelKey: "trading.order.instrumentLabel", value: "\(body.instrument) · \(body.exchange)"),
+            ReviewRow(labelKey: "trading.order.sideLabel", value: LocaleStrings.localized("trading.side.\(body.side)", in: language)),
+            ReviewRow(labelKey: "trading.order.orderTypeLabel", value: NewOrderSheetViewModel.displayName(forOrderType: body.orderType, in: language)),
+            ReviewRow(labelKey: "trading.order.quantityLabel", value: Self.number(body.quantity)),
+        ]
+        if let price = body.price {
+            rows.append(ReviewRow(labelKey: "trading.order.priceLabel", value: Self.number(price)))
+        }
+        if let stopPrice = body.stopPrice {
+            rows.append(ReviewRow(labelKey: "trading.order.stopPriceLabel", value: Self.number(stopPrice)))
+        }
+        if let leverage = body.leverage {
+            rows.append(ReviewRow(labelKey: "trading.order.leverageLabel", value: "\(leverage)×"))
+        }
+        if body.reduceOnly == true {
+            rows.append(ReviewRow(labelKey: "trading.order.reduceOnlyLabel", value: LocaleStrings.localized("common.yes", in: language)))
+        }
+        rows.append(ReviewRow(labelKey: "wallet.picker.label", value: walletLabel ?? body.walletPublicId ?? ""))
+        return rows
+    }
+
+    /// A plain decimal rendering that never rounds an order quantity or
+    /// price away.
+    static func number(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0...10)).grouping(.never).locale(Locale(identifier: "en_US_POSIX")))
+    }
+
+    @ViewBuilder
+    private var formSections: some View {
+        Section(LocalizedStringKey("trading.order.venueSection")) {
+            Picker(LocalizedStringKey("trading.order.exchangeLabel"), selection: $viewModel.selectedExchange) {
+                ForEach(viewModel.exchanges, id: \.self) { exchange in
+                    Text(exchange).tag(exchange)
+                }
+            }
+            Picker(LocalizedStringKey("trading.order.instrumentLabel"), selection: Binding(
+                get: { viewModel.selectedInstrument?.instrumentPublicId ?? "" },
+                set: { newId in
+                    viewModel.selectedInstrument = viewModel.availableInstruments.first {
+                        $0.instrumentPublicId == newId
+                    }
+                }
+            )) {
+                Text(LocalizedStringKey(viewModel.isLoadingInstruments ? "common.loading" : "trading.order.selectInstrument"))
+                    .tag("")
+                ForEach(viewModel.availableInstruments.filter { $0.canTrade }, id: \.instrumentPublicId) { row in
+                    Text(row.symbol).tag(row.instrumentPublicId)
+                }
+            }
+        }
+
+        Section(LocalizedStringKey("trading.order.orderSection")) {
+            Picker(LocalizedStringKey("trading.order.sideLabel"), selection: $viewModel.side) {
+                Text(LocalizedStringKey("trading.side.buy")).tag("buy")
+                Text(LocalizedStringKey("trading.side.sell")).tag("sell")
+            }
+            .pickerStyle(.segmented)
+
+            Picker(LocalizedStringKey("trading.order.orderTypeLabel"), selection: $viewModel.orderType) {
+                ForEach(NewOrderSheetViewModel.orderTypes, id: \.self) { type in
+                    Text(NewOrderSheetViewModel.displayName(forOrderType: type, in: appState.locale.catalogLanguage)).tag(type)
+                }
+            }
+
+            HStack {
+                Text(LocalizedStringKey("trading.order.quantityLabel"))
+                Spacer()
+                TextField("0.0", text: $viewModel.quantityText)
+                    .keyboardType(.decimalPad)
+                    .multilineTextAlignment(.trailing)
+                    .frame(minWidth: 100)
+            }
+
+            if viewModel.needsPrice {
+                HStack {
+                    Text(LocalizedStringKey("trading.order.priceLabel"))
+                    Spacer()
+                    TextField("0.0", text: $viewModel.priceText)
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.trailing)
+                        .frame(minWidth: 100)
+                }
+            }
+
+            if viewModel.needsStopPrice {
+                HStack {
+                    Text(LocalizedStringKey("trading.order.stopPriceLabel"))
+                    Spacer()
+                    TextField("0.0", text: $viewModel.stopPriceText)
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.trailing)
+                        .frame(minWidth: 100)
+                }
+            }
+        }
+
+        Section(LocalizedStringKey("trading.order.riskSection")) {
+            HStack {
+                Text(LocalizedStringKey("trading.order.leverageLabel"))
+                Spacer()
+                TextField(LocalizedStringKey("common.optional.placeholder"), text: $viewModel.leverageText)
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .frame(minWidth: 80)
+            }
+            Toggle(LocalizedStringKey("trading.order.reduceOnlyLabel"), isOn: $viewModel.reduceOnly)
         }
     }
 }
@@ -173,7 +290,7 @@ struct NewOrderSheet_Previews: PreviewProvider {
             walletPublicId: "preview",
             walletIsPaper: true,
             onCancel: {},
-            onSubmit: { _ in true }
+            onConfirm: { _ in true }
         )
         .environment(AppState.shared)
     }

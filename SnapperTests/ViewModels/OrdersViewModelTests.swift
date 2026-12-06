@@ -14,23 +14,32 @@ final class OrdersViewModelTests: XCTestCase {
 
     private var mockAPI: MockAPIClient!
     private var appState: AppState!
+    private var harness: OrderSubmitterHarness!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         mockAPI = MockAPIClient()
         let suiteName = "OrdersViewModelTests-\(UUID().uuidString)"
         let userDefaults = UserDefaults(suiteName: suiteName)!
         userDefaults.removePersistentDomain(forName: suiteName)
         appState = AppState(userDefaults: userDefaults)
+        appState.locale = .us
+        harness = OrderSubmitterHarness(api: mockAPI)
+        await harness.submitter.activate()
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         mockAPI = nil
         appState = nil
-        super.tearDown()
+        harness = nil
+        try await super.tearDown()
     }
     private func makeViewModel() -> OrdersViewModel {
-        return OrdersViewModel(api: mockAPI, appState: appState)
+        return OrdersViewModel(api: mockAPI, appState: appState, submitter: harness.submitter)
+    }
+
+    private func review(_ body: CreateOrderBody) throws -> OrderReview {
+        return try harness.review(body: body)
     }
 
     private static let baseTimestamp = Date(timeIntervalSince1970: 1_700_000_000)
@@ -271,8 +280,7 @@ final class OrdersViewModelTests: XCTestCase {
         let order = makeOrder(publicId: "ord-fresh")
         mockAPI.fetchOrdersHandler = { [order] }
         mockAPI.fetchExecutionsHandler = { [] }
-        let plan = makeExecutionPlan()
-        mockAPI.createOrderHandler = { _ in plan }
+        mockAPI.createOrderWireHandler = { _, _ in OrderSubmitterHarness.created }
         let body = CreateOrderBody(
             instrument: "BTC-USD",
             instrumentPublicId: "inst-1",
@@ -292,7 +300,7 @@ final class OrdersViewModelTests: XCTestCase {
             idempotencyKey: "k-1",
             aiReviewPublicId: nil
         )
-        let result = await viewModel.submitNewOrder(body: body, presentationID: presentation.id)
+        let result = await viewModel.confirmNewOrder(review: try review(body), presentationID: presentation.id)
         XCTAssertTrue(result)
         XCTAssertEqual(viewModel.orders.count, 1, "Successful submit triggers a reload")
         XCTAssertNil(viewModel.submitError)
@@ -302,7 +310,7 @@ final class OrdersViewModelTests: XCTestCase {
     func testSubmitNewOrderFailureStampsSubmitError() async throws {
         let viewModel = makeViewModel()
         let presentation = try beginNewOrder(on: viewModel)
-        mockAPI.createOrderHandler = { _ in throw APIError.httpError(422) }
+        mockAPI.createOrderWireHandler = { _, _ in .response(statusCode: 422, body: Data()) }
         let body = CreateOrderBody(
             instrument: "BTC-USD",
             instrumentPublicId: "inst-1",
@@ -322,28 +330,30 @@ final class OrdersViewModelTests: XCTestCase {
             idempotencyKey: "k-1",
             aiReviewPublicId: nil
         )
-        let result = await viewModel.submitNewOrder(body: body, presentationID: presentation.id)
+        let result = await viewModel.confirmNewOrder(review: try review(body), presentationID: presentation.id)
         XCTAssertFalse(result)
         XCTAssertEqual(viewModel.submitError, "Couldn't submit the order. Try again.")
         XCTAssertEqual(viewModel.newOrderPresentation?.id, presentation.id)
     }
 
-    /// Given A is awaiting its API response and B has opened after A was dismissed,
-    /// when A fails, B must remain open without inheriting A's submit error.
+    /// Given A is awaiting its API response and its sheet was dismissed,
+    /// when A fails, no new sheet could open meanwhile (the gate is closed
+    /// while A is in flight) and A's error is not published.
     func testDismissedSubmissionCannotSetErrorOnNewPresentation() async throws {
         try await assertStaleCreateCompletion(fails: true, currentError: nil, cancelOriginal: false)
     }
 
-    /// Given B already has its own visible error, when an older A request fails,
-    /// then B's exact error and presentation remain owned by B.
+    /// Given an error is visible, when an older dismissed A request fails,
+    /// then that error stays and A publishes nothing.
     func testDismissedSubmissionCannotReplaceCurrentPresentationError() async throws {
         try await assertStaleCreateCompletion(
             fails: true, currentError: "Current presentation B error", cancelOriginal: false
         )
     }
 
-    /// Given an API ignores A's cancellation and B opens, when A later succeeds,
-    /// then its completion cannot reload shared state, clear B's error or dismiss B.
+    /// Given the caller cancels A, when A later succeeds, then the
+    /// submitter still settles it (the record is cleared and the gate
+    /// reopens), but A cannot reload shared state or clear the error.
     func testCancelledSuccessfulSubmissionCannotReloadOrDismissNewPresentation() async throws {
         try await assertStaleCreateCompletion(
             fails: false, currentError: "Current presentation B error", cancelOriginal: true
@@ -355,33 +365,31 @@ final class OrdersViewModelTests: XCTestCase {
     ) async throws {
         let viewModel = makeViewModel()
         let first = try beginNewOrder(on: viewModel)
-        let body = makeOrderBody()
-        let plan = makeExecutionPlan()
+        let review = try review(makeOrderBody())
         let gate = OrdersSubmissionGate()
         let reloads = OrdersLiveReloadCallCounter()
-        mockAPI.createOrderHandler = { _ in
+        mockAPI.createOrderWireHandler = { _, _ in
             await gate.markStartedAndWait()
-            if fails { throw APIError.httpError(422) }
-            return plan
+            return fails ? .response(statusCode: 422, body: Data()) : OrderSubmitterHarness.created
         }
         mockAPI.fetchOrdersHandler = { await reloads.increment(); return [] }
         mockAPI.fetchExecutionsHandler = { [] }
-        let pending = Task { await viewModel.submitNewOrder(body: body, presentationID: first.id) }
+        let pending = Task { await viewModel.confirmNewOrder(review: review, presentationID: first.id) }
         await gate.awaitStarted()
         if cancelOriginal { pending.cancel() }
         viewModel.endNewOrderPresentation(id: first.id)
-        let second = try beginNewOrder(on: viewModel)
+        XCTAssertNil(viewModel.beginNewOrderPresentation(), "No new order may open while A is in flight")
+        XCTAssertFalse(viewModel.canBeginNewOrder)
         viewModel.submitError = currentError
-        viewModel.endNewOrderPresentation(id: first.id)
-        XCTAssertEqual(viewModel.newOrderPresentation?.id, second.id)
-        XCTAssertNotEqual(first.id, second.id)
         await gate.release()
         let result = await pending.value
         let reloadCount = await reloads.value
         XCTAssertFalse(result)
-        XCTAssertEqual(viewModel.newOrderPresentation?.id, second.id)
+        XCTAssertNil(viewModel.newOrderPresentation)
         XCTAssertEqual(viewModel.submitError, currentError)
         XCTAssertEqual(reloadCount, 0)
+        XCTAssertTrue(harness.submitter.canStartCreate, "A settled: the record is gone and the gate is open")
+        XCTAssertTrue(viewModel.canBeginNewOrder)
     }
 
     /// Given A has succeeded but its reload remains suspended, when B opens before
@@ -390,17 +398,17 @@ final class OrdersViewModelTests: XCTestCase {
         let viewModel = makeViewModel()
         let first = try beginNewOrder(on: viewModel)
         let body = makeOrderBody()
-        let plan = makeExecutionPlan()
         let oldOrder = makeOrder(publicId: "old-A")
         let oldExecution = makeExecution(publicId: "old-A-execution")
         let gate = OrdersSubmissionGate()
-        mockAPI.createOrderHandler = { _ in plan }
+        mockAPI.createOrderWireHandler = { _, _ in OrderSubmitterHarness.created }
         mockAPI.fetchOrdersHandler = {
             await gate.markStartedAndWait()
             return [oldOrder]
         }
         mockAPI.fetchExecutionsHandler = { [oldExecution] }
-        let pending = Task { await viewModel.submitNewOrder(body: body, presentationID: first.id) }
+        let review = try review(body)
+        let pending = Task { await viewModel.confirmNewOrder(review: review, presentationID: first.id) }
         await gate.awaitStarted()
         viewModel.endNewOrderPresentation(id: first.id)
         let second = try beginNewOrder(on: viewModel)
@@ -429,9 +437,8 @@ final class OrdersViewModelTests: XCTestCase {
         let second = try beginNewOrder(on: viewModel)
         viewModel.submitError = "Current B submit error"
         let calls = OrdersLiveReloadCallCounter()
-        let plan = makeExecutionPlan()
-        mockAPI.createOrderHandler = { _ in await calls.increment(); return plan }
-        let result = await viewModel.submitNewOrder(body: makeOrderBody(), presentationID: first.id)
+        mockAPI.createOrderWireHandler = { _, _ in await calls.increment(); return .response(statusCode: 201, body: Data()) }
+        let result = await viewModel.confirmNewOrder(review: try review(makeOrderBody()), presentationID: first.id)
         viewModel.endNewOrderPresentation(id: first.id)
         let callCount = await calls.value
         XCTAssertFalse(result)
@@ -639,17 +646,17 @@ final class OrdersViewModelTests: XCTestCase {
     func testPostSubmitReloadHidesEmptyStateWhileFetching() async throws {
         let viewModel = makeViewModel()
         let presentation = try beginNewOrder(on: viewModel)
-        let plan = makeExecutionPlan()
         let gate = OrdersSubmissionGate()
-        mockAPI.createOrderHandler = { _ in plan }
+        mockAPI.createOrderWireHandler = { _, _ in OrderSubmitterHarness.created }
         mockAPI.fetchOrdersHandler = {
             await gate.markStartedAndWait()
             return []
         }
         mockAPI.fetchExecutionsHandler = { [] }
 
+        let review = try review(makeOrderBody())
         let pending = Task {
-            await viewModel.submitNewOrder(body: makeOrderBody(), presentationID: presentation.id)
+            await viewModel.confirmNewOrder(review: review, presentationID: presentation.id)
         }
         await gate.awaitStarted()
         XCTAssertTrue(viewModel.isLoading, "Post-submit reload must count as loading")
