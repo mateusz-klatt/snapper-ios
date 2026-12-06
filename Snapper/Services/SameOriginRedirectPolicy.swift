@@ -64,7 +64,8 @@ final class SameOriginRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable
         return left == right
     }
 
-    private struct Origin: Equatable {
+    /// A URL's origin: scheme, canonical host and effective port.
+    struct Origin: Equatable {
         let scheme: String
         let host: String
         let port: Int?
@@ -78,6 +79,18 @@ final class SameOriginRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable
             self.scheme = scheme
             self.host = Self.canonicalHost(host)
             self.port = url.port ?? Self.defaultPort(for: scheme)
+        }
+
+        /// The origin as one string, ``scheme://host[:port]``. The port
+        /// is left out when it is the scheme's default, and an IPv6 host
+        /// is bracketed, so every spelling of one origin serializes the
+        /// same way.
+        var serialized: String {
+            let bracketedHost = host.contains(":") ? "[\(host)]" : host
+            guard let port, port != Self.defaultPort(for: scheme) else {
+                return "\(scheme)://\(bracketedHost)"
+            }
+            return "\(scheme)://\(bracketedHost):\(port)"
         }
 
         /// IPv6 literals have many spellings (``[::1]`` and

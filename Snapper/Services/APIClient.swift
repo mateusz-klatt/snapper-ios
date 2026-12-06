@@ -114,10 +114,15 @@ final class APIClient: Sendable, APIClientProtocol {
     /// only automatic retry in the client, and exactly-once-safe because
     /// 401s are produced by the auth dependency BEFORE any handler body
     /// runs — has a single implementation.
+    ///
+    /// ``rawBody`` is sent as-is, with no encoder, and wins over
+    /// ``body``. The replay forwards the same value, so a raw body
+    /// goes out byte-identical on the first send and on the replay.
     private func transport(
         endpoint: String,
         method: String,
         body: Encodable?,
+        rawBody: Data? = nil,
         replayOf pin: SessionPin? = nil
     ) async throws -> (data: Data, statusCode: Int) {
         /// The session is pinned before anything is built: one auth
@@ -152,7 +157,9 @@ final class APIClient: Sendable, APIClientProtocol {
             request.setValue(csrfToken, forHTTPHeaderField: AppConfig.HTTPHeader.xCSRFToken)
         }
 
-        if let body = body {
+        if let rawBody {
+            request.httpBody = rawBody
+        } else if let body = body {
             let encoder = JSONEncoder()
             encoder.keyEncodingStrategy = .convertToSnakeCase
             /// ISO-8601 mirrors the response decoders used by the
@@ -195,7 +202,13 @@ final class APIClient: Sendable, APIClientProtocol {
             }
             switch await authService.refreshWsToken(pinnedTo: context.pin) {
             case .token:
-                return try await self.transport(endpoint: endpoint, method: method, body: body, replayOf: context.pin)
+                return try await self.transport(
+                    endpoint: endpoint,
+                    method: method,
+                    body: body,
+                    rawBody: rawBody,
+                    replayOf: context.pin
+                )
             case .redirectRefused:
                 throw RedirectRefused()
             case .superseded:
@@ -550,6 +563,30 @@ final class APIClient: Sendable, APIClientProtocol {
             method: "POST",
             body: command
         )
+    }
+
+    /// Send the exact create-order body ``wire`` to ``POST /api/orders``
+    /// and report what came back without interpreting it; see
+    /// ``CreateOrderClassifier/classifyCreate(_:isRetry:)``.
+    ///
+    /// ``wire`` is the persisted envelope from ``PendingOrderStore``. It
+    /// goes out unchanged, with the same session pin, CSRF and redirect
+    /// policy as every other call, and the 401 replay forwards the SAME
+    /// bytes, so the backend sees one idempotency key in one body
+    /// however often the intent is sent. ``createOrder(command:)`` stays
+    /// for the paths that do not persist an intent yet.
+    func createOrder(wire: Data) async -> CreateAttempt {
+        do {
+            let (data, statusCode) = try await transport(
+                endpoint: AppConfig.Endpoints.orders,
+                method: "POST",
+                body: nil,
+                rawBody: wire
+            )
+            return .response(statusCode: statusCode, body: data)
+        } catch {
+            return .failure(CreateTransportFailure(error))
+        }
     }
 
     /// Cancel a live execution plan via
