@@ -33,11 +33,19 @@ protocol AuthRefreshing: AnyObject, Sendable {
     /// ``replayContext(for:ifCurrent:)`` for a persisted create, used for
     /// its first send AND its replay: `nil` unless ``pin`` is current,
     /// the signed-in user's public ID is ``identity`` (the record's
-    /// namespace user), and the calling task is not cancelled, all
+    /// namespace user), that user still holds ``scope``
+    /// (``PendingOrderRecord/Scope/isHeld(by:)``: active wallet, desk,
+    /// delegate, permissions), and the calling task is not cancelled, all
     /// checked in the same step that builds the URL, the CSRF token and
     /// the captured Cookie header. A current pin is not enough: after a
-    /// re-login on the same backend it can belong to another user.
-    func createContext(for target: RequestTarget, ifCurrent pin: SessionPin, identity: String) async -> RequestContext?
+    /// re-login on the same backend it can belong to another user, and a
+    /// refresh or a wallet switch keeps the pin but can change the scope.
+    func createContext(
+        for target: RequestTarget,
+        ifCurrent pin: SessionPin,
+        identity: String,
+        scope: PendingOrderRecord.Scope
+    ) async -> RequestContext?
 }
 
 /// What ``APIClient`` is about to send, before any session state is

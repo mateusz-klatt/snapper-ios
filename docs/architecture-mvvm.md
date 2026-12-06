@@ -151,13 +151,18 @@ owned by `OrderSubmitter`, a process-wide `@MainActor` state machine over
   user, desk, delegate, wallet and permissions). The wallet counts only
   when the selection is the backend session's active wallet and one of
   the loaded wallets; otherwise nothing can be reviewed and a record
-  stays parked. Confirm sits at the
+  stays parked. The shell loads the wallets and scopes the backend
+  session as soon as a session is established, whatever tab opens
+  first. Confirm sits at the
   bottom of the form, away from the toolbar's Review button. It arms
   600 ms after the review appears and carries the review's token, and the
   first Confirm spends that token.
 - **Write-ahead.** Confirm claims the namespace and persists the record
   (`reserveIfEmpty`, a durable write). It then re-reads the session and
-  sends the stored bytes. If the write fails, nothing is sent, and a
+  sends the stored bytes. `AuthService.createContext` builds the request
+  (and the 401 replay) only while the signed-in user still holds the
+  record's scope: the same active wallet, desk, delegate and
+  permissions. A refresh that changed any of them sends nothing. If the write fails, nothing is sent, and a
   failed full sync is reported as a storage error. A Retry first
   rewrites the record durably (`rearm`). The work runs in a task the
   submitter owns, so dismissing the sheet never cancels it.
@@ -174,7 +179,9 @@ owned by `OrderSubmitter`, a process-wide `@MainActor` state machine over
   exact scope the order was reviewed in) and Dismiss (after a warning
   that the order may have been placed). Check Orders scopes the Orders
   list to the order's own wallet, with a notice and a button back to the
-  selected wallet. Dismiss clears only once the slot is durably empty
+  selected wallet. The scope ends when that order is created or refused,
+  on a durable Dismiss or a wallet pick, and is ignored while nothing is
+  unresolved. Dismiss clears only once the slot is durably empty
   (the unlink and a synced `orders/` directory); otherwise the gate
   stays closed and the banner says the record could not be cleared.
   A created order closes its sheet at once, before the list reloads.

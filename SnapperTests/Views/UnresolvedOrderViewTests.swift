@@ -228,6 +228,32 @@ final class UnresolvedOrderViewTests: XCTestCase {
         XCTAssertNotNil(window)
     }
 
+    /// A signed-in session loads and scopes its wallets wherever the
+    /// shell opens, so a cold launch straight onto Orders has a verified
+    /// wallet; signed out, nothing is fetched.
+    func testTheShellLoadsAndScopesWalletsWhenASessionIsEstablished() async throws {
+        let api = MockAPIClient()
+        api.fetchWalletsHandler = { [WalletInfoFixture.make(publicId: "wallet-1", label: "Main")] }
+        let suite = "UnresolvedOrderViewTests.scope.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let appState = AppState(userDefaults: defaults, apiClientProvider: { api })
+        let scoper = RecordingWalletScoper()
+
+        try host(Color.clear.modifier(SessionWalletScope(identity: nil, appState: appState, scoper: scoper)))
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertTrue(appState.availableWallets.isEmpty, "Signed out: no wallet fetch")
+
+        try host(Color.clear.modifier(SessionWalletScope(identity: "user-0001", appState: appState, scoper: scoper)))
+        for _ in 0..<200 where scoper.requested.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        XCTAssertEqual(appState.availableWallets.map(\.publicId), ["wallet-1"])
+        XCTAssertEqual(appState.selectedWalletPublicId, "wallet-1")
+        XCTAssertEqual(scoper.requested, ["wallet-1"])
+    }
+
     func testCheckOrdersNeedsTheOrdersTabAndReadOrders() {
         XCTAssertTrue(MainTabView.canCheckOrders(availableTabs: ["home", "orders"], hasReadOrders: true))
         XCTAssertFalse(MainTabView.canCheckOrders(availableTabs: ["home"], hasReadOrders: true))
@@ -258,5 +284,17 @@ final class UnresolvedOrderViewTests: XCTestCase {
             XCTAssertTrue(LocaleStrings.localized("orders.pending.age", in: language).contains("%@"))
         }
         XCTAssertEqual(LocaleStrings.localized("orders.pending.action.dismiss", in: .pl), "Odrzuć")
+    }
+}
+
+/// Records the wallets the shell asks the backend session to scope to.
+@MainActor
+private final class RecordingWalletScoper: WalletScopeSelecting {
+    let hasActiveWalletSession = true
+    private(set) var requested: [String] = []
+
+    func selectActiveWallet(_ publicId: String) async -> Bool {
+        requested.append(publicId)
+        return true
     }
 }

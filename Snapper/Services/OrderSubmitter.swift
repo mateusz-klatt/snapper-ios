@@ -125,6 +125,10 @@ struct PendingRecovery: Equatable, Sendable {
 
     let key: String
     let outcome: Outcome
+    /// The record the outcome belongs to, kept after its slot was
+    /// unlinked, so the banner still shows the order, its wallet and its
+    /// age, and Check Orders can scope to that wallet.
+    var record: PendingOrderRecord?
 }
 
 /// What the shell banner shows for the current namespace.
@@ -215,14 +219,16 @@ final class OrderSubmitter {
     /// Retry that created the order).
     private(set) var statusCheckRequests = 0
     /// The wallet Check Orders asked the Orders list to show, with the
-    /// namespace it was asked in.
+    /// namespace it was asked in. Ended by a stored created or refused
+    /// settle, a durable Dismiss and a manual wallet pick, and ignored
+    /// whenever nothing is unresolved.
     private var statusCheck: (namespace: PendingOrderNamespace, wallet: String)?
 
     @ObservationIgnored private var revisions: [PendingOrderNamespace: Int] = [:]
     @ObservationIgnored private let store: PendingOrderStore
     @ObservationIgnored private let api: APIClientProtocol
     @ObservationIgnored private let session: @MainActor () -> OrderSession?
-    @ObservationIgnored private let read: @Sendable (PendingOrderNamespace) async throws -> PendingOrderSlot
+    @ObservationIgnored private let read: @MainActor (PendingOrderNamespace) async throws -> PendingOrderSlot
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let logger = AppLogger.make(category: "OrderSubmitter")
 
@@ -231,7 +237,7 @@ final class OrderSubmitter {
         api: APIClientProtocol,
         session: @escaping @MainActor () -> OrderSession?,
         now: @escaping @Sendable () -> Date = Date.init,
-        read: (@Sendable (PendingOrderNamespace) async throws -> PendingOrderSlot)? = nil
+        read: (@MainActor (PendingOrderNamespace) async throws -> PendingOrderSlot)? = nil
     ) {
         self.store = store
         self.api = api
@@ -324,9 +330,13 @@ final class OrderSubmitter {
     }
 
     /// The wallet the Orders list must show instead of the selected one,
-    /// or `nil`. Only for the session it was asked in.
+    /// or `nil`. Only for the session it was asked in, and only while an
+    /// order is still unresolved there: once nothing is, the list shows
+    /// the selected wallet again, so a later order is never hidden.
     var statusCheckWallet: String? {
-        guard let statusCheck, statusCheck.namespace == currentSession()?.namespace else { return nil }
+        guard let statusCheck,
+              statusCheck.namespace == currentSession()?.namespace,
+              unresolved != nil else { return nil }
         return statusCheck.wallet
     }
 
@@ -413,7 +423,7 @@ final class OrderSubmitter {
         }
         let result = await dispatch(token, record: record)
         if result == .created {
-            requestStatusCheck(wallet: record.wallet)
+            requestStatusCheck()
         }
         return result
     }
@@ -474,9 +484,14 @@ final class OrderSubmitter {
         }
         if !stored {
             logger.error("Pending order settle could not be stored")
-            recoveries[namespace] = PendingRecovery(key: key, outcome: remembered)
-        } else if recoveries[namespace]?.key == key {
-            recoveries[namespace] = nil
+            recoveries[namespace] = PendingRecovery(key: key, outcome: remembered, record: record)
+        } else {
+            if recoveries[namespace]?.key == key {
+                recoveries[namespace] = nil
+            }
+            if remembered == .created || remembered == .rejected, statusCheck?.namespace == namespace {
+                statusCheck = nil
+            }
         }
         await load(namespace)
     }
@@ -545,7 +560,8 @@ final class OrderSubmitter {
     /// emptiness is not durable yet: the gate stays closed and the banner
     /// offers Dismiss again, which retries the directory sync.
     private static func unconfirmedClear(slot: PendingSlotState, recovery: PendingRecovery?) -> PendingRecovery {
-        if let recovery {
+        if var recovery {
+            recovery.record = recovery.record ?? slot.record
             return recovery
         }
         guard case .record(let record) = slot else {
@@ -553,7 +569,8 @@ final class OrderSubmitter {
         }
         return PendingRecovery(
             key: record.idempotencyKey,
-            outcome: record.alreadySubmitted ? .alreadySubmitted : .unknown
+            outcome: record.alreadySubmitted ? .alreadySubmitted : .unknown,
+            record: record
         )
     }
 
@@ -576,7 +593,7 @@ final class OrderSubmitter {
             return Self.banner(.unreadable, record: nil, issue: issue)
         case .empty:
             guard let recovery else { return nil }
-            return Self.banner(Self.kind(for: recovery.outcome), record: nil, issue: issue)
+            return Self.banner(Self.kind(for: recovery.outcome), record: recovery.record, issue: issue)
         case .record(let record):
             let known = recovery.flatMap { $0.key == record.idempotencyKey ? $0.outcome : nil }
             let kind: UnresolvedOrder.Kind = if record.alreadySubmitted {
@@ -709,19 +726,5 @@ final class OrderSubmitter {
             await work(self)
         }
         return await task.value
-    }
-}
-
-extension PendingOrderRecord {
-    /// The scope the record was reviewed in.
-    var scope: Scope {
-        Scope(
-            username: username,
-            delegate: delegate,
-            desk: desk,
-            wallet: wallet,
-            walletLabel: walletLabel,
-            permissions: permissions
-        )
     }
 }

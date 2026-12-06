@@ -388,7 +388,7 @@ final class OrderSubmitterTests: XCTestCase {
 
         XCTAssertFalse(cleared)
         XCTAssertEqual(submitter.slots[namespace], .empty, "The unlink itself went through")
-        XCTAssertEqual(submitter.recoveries[namespace], PendingRecovery(key: "key-1", outcome: .unknown))
+        XCTAssertEqual(submitter.recoveries[namespace].map { [$0.key: $0.outcome] }, ["key-1": .unknown])
         XCTAssertEqual(submitter.unresolved?.issue, .clearFailed)
         XCTAssertFalse(submitter.canStartCreate, "Not durable: no new order yet")
 
@@ -414,7 +414,7 @@ final class OrderSubmitterTests: XCTestCase {
         _ = await submitter.send(try harness.review())
         let unlinked = try await store.load(namespace)
         XCTAssertEqual(unlinked, .empty)
-        XCTAssertEqual(submitter.recoveries[namespace], PendingRecovery(key: "key-1", outcome: .rejected))
+        XCTAssertEqual(submitter.recoveries[namespace].map { [$0.key: $0.outcome] }, ["key-1": .rejected])
 
         let stillFailing = await submitter.acknowledge()
         XCTAssertFalse(stillFailing)
@@ -446,7 +446,7 @@ final class OrderSubmitterTests: XCTestCase {
         }
         let first = await submitter.send(try harness.review())
         XCTAssertEqual(first, .unknown)
-        XCTAssertEqual(submitter.recoveries[namespace], PendingRecovery(key: "key-1", outcome: .unknown))
+        XCTAssertEqual(submitter.recoveries[namespace].map { [$0.key: $0.outcome] }, ["key-1": .unknown])
         XCTAssertEqual(submitter.unresolved?.canRetry, true)
 
         syncer.failing = false
@@ -459,11 +459,13 @@ final class OrderSubmitterTests: XCTestCase {
         XCTAssertTrue(submitter.canStartCreate)
     }
 
-    /// Of two overlapping loads only the one started last publishes: an
-    /// older read (here one that failed before first unlock) that returns
-    /// late cannot overwrite the newer result.
+    /// Of two overlapping loads only the one started last publishes. The
+    /// older read (here one that failed before first unlock) returns
+    /// FIRST, while the newer one is still reading: it must not publish,
+    /// and the newer result must then land.
     func testAnOlderOverlappingLoadCannotOverwriteANewerOne() async throws {
-        let gate = SendGate()
+        let first = SendGate()
+        let second = SendGate()
         let calls = LoadCounter()
         let record = PendingOrderFixture.record()
         let loader = OrderSubmitter(
@@ -472,22 +474,131 @@ final class OrderSubmitterTests: XCTestCase {
             session: { OrderSubmitterHarness.session() },
             read: { _ in
                 if calls.next() == 1 {
-                    await gate.markStartedAndWait()
+                    await first.markStartedAndWait()
                     throw PendingOrderStoreError.readFailed("locked")
                 }
+                await second.markStartedAndWait()
                 return .record(record)
             }
         )
         let older = Task { await loader.activate() }
-        await gate.awaitStarted()
-        await loader.activate()
-        XCTAssertEqual(loader.slots[namespace], .record(record))
+        await first.awaitStarted()
+        let newer = Task { await loader.activate() }
+        await second.awaitStarted()
 
-        await gate.release()
+        await first.release()
         await older.value
+        XCTAssertNotEqual(loader.slots[namespace], .unavailable, "The older read finished first and was dropped")
 
-        XCTAssertEqual(loader.slots[namespace], .record(record), "The stale locked read was dropped")
+        await second.release()
+        await newer.value
+        XCTAssertEqual(loader.slots[namespace], .record(record), "The newer read publishes")
         XCTAssertEqual(loader.unresolved?.kind, .unknown)
+    }
+
+    /// A Retry that creates the order does not scope the Orders list: a
+    /// later unresolved order shows the selected wallet until Check
+    /// Orders is tapped for it.
+    func testACreatedRetryDoesNotScopeTheOrdersList() async throws {
+        try await retryCreatedThenParkAnotherUnknown()
+
+        XCTAssertNotNil(submitter.unresolved)
+        XCTAssertNil(submitter.statusCheckWallet)
+    }
+
+    /// A stored created settle ends a Check Orders scope, so it cannot
+    /// come back for the next unresolved order.
+    func testACreatedSettleEndsTheCheckOrdersScope() async throws {
+        try await sendUnknown()
+        submitter.requestStatusCheck(wallet: submitter.unresolved?.wallet)
+        XCTAssertEqual(submitter.statusCheckWallet, "wallet-1")
+
+        try await retryCreatedThenParkAnotherUnknown(alreadyUnknown: true)
+
+        XCTAssertNotNil(submitter.unresolved)
+        XCTAssertNil(submitter.statusCheckWallet, "The scope belonged to the order that was created")
+    }
+
+    /// A stored refusal ends the scope the same way. (A refusal is only
+    /// definitive on a first attempt, so the scope here is one left over
+    /// from an order whose slot was emptied elsewhere.)
+    func testARefusedSettleEndsTheCheckOrdersScope() async throws {
+        try await sendUnknown()
+        submitter.requestStatusCheck(wallet: "wallet-1")
+        _ = try await harness.store.delete(namespace, key: "key-1")
+        await submitter.activate()
+        _ = respond(.response(statusCode: 422, body: Data()))
+        let refused = await submitter.send(try harness.review(body: OrderSubmitterHarness.body(key: "key-2")))
+        XCTAssertEqual(refused, .rejected(statusCode: 422, message: nil))
+
+        _ = respond(.response(statusCode: 503, body: Data()))
+        let next = await submitter.send(try harness.review(body: OrderSubmitterHarness.body(key: "key-3")))
+        XCTAssertEqual(next, .unknown)
+        XCTAssertNil(submitter.statusCheckWallet, "The leftover scope ended with the refusal")
+    }
+
+    /// With nothing unresolved the scope is ignored, however the slot was
+    /// emptied.
+    func testTheCheckOrdersScopeIsIgnoredWhileNothingIsUnresolved() async throws {
+        try await sendUnknown()
+        submitter.requestStatusCheck(wallet: "wallet-1")
+        _ = try await harness.store.delete(namespace, key: "key-1")
+
+        await submitter.activate()
+
+        XCTAssertNil(submitter.unresolved)
+        XCTAssertNil(submitter.statusCheckWallet)
+    }
+
+    /// A created order whose slot was unlinked but not synced is still
+    /// shown with its order, age and wallet, and Check Orders scopes to
+    /// that wallet.
+    func testAnUnsyncedCreatedSettleKeepsTheOrderOnTheBanner() async throws {
+        await submitter.activate()
+        let syncer = harness.syncer
+        harness.api.createOrderWireHandler = { _, _ in
+            syncer.failing = true
+            return OrderSubmitterHarness.created
+        }
+        _ = await submitter.send(try harness.review())
+        syncer.failing = false
+        XCTAssertEqual(submitter.slots[namespace], .empty)
+
+        let banner = try XCTUnwrap(submitter.unresolved)
+        XCTAssertEqual(banner.kind, .stuck(created: true))
+        XCTAssertEqual(banner.wallet, "wallet-1")
+        XCTAssertEqual(banner.walletLabel, "Main")
+        XCTAssertNotNil(banner.summary)
+        submitter.requestStatusCheck(wallet: banner.wallet)
+        XCTAssertEqual(submitter.statusCheckWallet, "wallet-1")
+    }
+
+    /// A Dismiss whose directory sync failed keeps the order on the banner.
+    func testAnUnsyncedDismissKeepsTheOrderOnTheBanner() async throws {
+        try await sendUnknown()
+        harness.syncer.failing = true
+
+        _ = await submitter.acknowledge()
+
+        XCTAssertEqual(submitter.slots[namespace], .empty)
+        XCTAssertEqual(submitter.recoveries[namespace]?.record?.idempotencyKey, "key-1")
+        XCTAssertEqual(submitter.unresolved?.wallet, "wallet-1")
+        XCTAssertNotNil(submitter.unresolved?.summary)
+    }
+
+    /// Retry the unknown order to a created result, then park a second
+    /// order with an unknown outcome.
+    private func retryCreatedThenParkAnotherUnknown(alreadyUnknown: Bool = false) async throws {
+        if !alreadyUnknown {
+            try await sendUnknown()
+        }
+        _ = respond(OrderSubmitterHarness.created)
+        let retried = await submitter.retry()
+        XCTAssertEqual(retried, .created)
+        XCTAssertNil(submitter.unresolved)
+        _ = respond(.response(statusCode: 503, body: Data()))
+        let next = await submitter.send(try harness.review(body: OrderSubmitterHarness.body(key: "key-2")))
+        XCTAssertEqual(next, .unknown)
     }
 
     func testTheSessionWalletCountsOnlyWhenActiveSelectedAndLoaded() throws {
@@ -562,7 +673,7 @@ final class OrderSubmitterTests: XCTestCase {
         let result = await submitter.send(try harness.review())
 
         XCTAssertEqual(result, .created)
-        XCTAssertEqual(submitter.recoveries[namespace], PendingRecovery(key: "key-1", outcome: .created))
+        XCTAssertEqual(submitter.recoveries[namespace].map { [$0.key: $0.outcome] }, ["key-1": .created])
         let banner = try XCTUnwrap(submitter.unresolved)
         XCTAssertEqual(banner.kind, .stuck(created: true))
         XCTAssertFalse(banner.canRetry)

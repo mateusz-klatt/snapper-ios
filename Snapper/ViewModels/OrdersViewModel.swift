@@ -130,7 +130,9 @@ final class OrdersViewModel {
     /// when the lists show the selected wallet.
     var statusCheckWalletLabel: String? {
         guard let wallet = submitter.statusCheckWallet, wallet != appState.selectedWalletPublicId else { return nil }
-        return submitter.unresolved.flatMap { $0.wallet == wallet ? $0.walletLabel : nil } ?? wallet
+        return submitter.unresolved.flatMap { $0.wallet == wallet ? $0.walletLabel : nil }
+            ?? appState.availableWallets.first { $0.publicId == wallet }?.label
+            ?? wallet
     }
 
     /// Go back to the selected wallet.

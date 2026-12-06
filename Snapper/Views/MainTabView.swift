@@ -186,6 +186,11 @@ struct MainTabView: View {
                     .accessibilityHidden(true)
             }
         }
+        .modifier(SessionWalletScope(
+            identity: authService.isAuthenticated ? authService.currentUser?.publicId : nil,
+            appState: appState,
+            scoper: authService
+        ))
         .task(id: submitter.currentSession()?.namespace) {
             /// Recovery: read the slot of the backend and user that are
             /// signed in now, on login, session restore and any change of
@@ -331,5 +336,25 @@ struct MainTabView_Previews: PreviewProvider {
             .environmentObject(AuthService.shared)
             .environmentObject(NavigationCoordinator.shared)
             .environment(AppState.shared)
+    }
+}
+
+/// Loads the wallet list and scopes the backend session to the selected
+/// wallet as soon as a signed-in session is established (login, session
+/// restore, a change of user), whatever tab is showing. Without it a
+/// cold relaunch straight onto Orders, which has no wallet picker, would
+/// leave no verified wallet: Retry would look parked and `+` would stay
+/// disabled until another tab with a picker was visited.
+struct SessionWalletScope: ViewModifier {
+    let identity: String?
+    let appState: AppState
+    let scoper: WalletScopeSelecting
+
+    func body(content: Content) -> some View {
+        content.task(id: identity) {
+            guard identity != nil else { return }
+            await WalletPickerViewModel(api: appState.apiClient, appState: appState)
+                .loadAndScope(using: scoper)
+        }
     }
 }

@@ -218,6 +218,34 @@ struct PendingOrderRecord: Codable, Equatable, Sendable {
         let wallet: String
         let walletLabel: String?
         let permissions: [String]
+
+        /// Whether ``user`` holds exactly this scope right now: the same
+        /// username, delegate, desk and sorted permissions, and this
+        /// (non-empty) wallet as the backend session's active wallet.
+        /// Checked in the same main-actor step that builds a persisted
+        /// create's request, for the first send AND the 401 replay, so a
+        /// refresh or a wallet switch that changed any of these between
+        /// review and send can never carry the order.
+        func isHeld(by user: UserProfile) -> Bool {
+            !wallet.isEmpty
+                && user.activeWalletPublicId == wallet
+                && user.username == username
+                && user.delegatePublicId == delegate
+                && user.primaryOperatorPublicId == desk
+                && (user.effectivePermissions ?? []).map(\.rawValue).sorted() == permissions.sorted()
+        }
+    }
+
+    /// The scope the record was reviewed in.
+    var scope: Scope {
+        Scope(
+            username: username,
+            delegate: delegate,
+            desk: desk,
+            wallet: wallet,
+            walletLabel: walletLabel,
+            permissions: permissions
+        )
     }
 
     /// The namespace this record claims to belong to.

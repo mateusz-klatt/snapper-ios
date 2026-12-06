@@ -81,6 +81,9 @@ final class DurableCreate: Sendable {
     let namespace: PendingOrderNamespace
     let idempotencyKey: String
     let wire: Data
+    /// The scope the order was reviewed in; the request is built only
+    /// while the signed-in user still holds it.
+    let scope: PendingOrderRecord.Scope
     /// Whether an earlier attempt with this key may have reached the
     /// backend; pass it to ``CreateOrderClassifier/classifyCreate(_:isRetry:)``.
     let isRetry: Bool
@@ -90,6 +93,7 @@ final class DurableCreate: Sendable {
         self.namespace = PendingOrderNamespace(record: record)
         self.idempotencyKey = record.idempotencyKey
         self.wire = record.wire
+        self.scope = record.scope
         self.isRetry = isRetry
     }
 

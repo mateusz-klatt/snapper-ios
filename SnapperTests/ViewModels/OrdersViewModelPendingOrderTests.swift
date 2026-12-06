@@ -195,6 +195,34 @@ final class OrdersViewModelPendingOrderTests: XCTestCase {
         XCTAssertEqual(viewModel.statusCheckWalletLabel, "wallet-9", "Without a matching banner the ID is shown")
     }
 
+    /// Without a matching banner label the notice names the wallet from
+    /// the loaded wallets, never its raw ID.
+    func testTheScopeNoticeFallsBackToTheLoadedWalletLabel() async throws {
+        let viewModel = makeViewModel()
+        _ = try await confirm(.response(statusCode: 503, body: Data()), on: viewModel)
+        appState.availableWallets.append(WalletInfoFixture.make(publicId: "wallet-2", label: "Other"))
+
+        harness.submitter.requestStatusCheck(wallet: "wallet-2")
+
+        XCTAssertEqual(viewModel.statusCheckWalletLabel, "Other")
+    }
+
+    /// Picking a wallet ends the Check Orders scope: the list follows the
+    /// user's choice.
+    func testAManualWalletPickEndsTheCheckOrdersScope() async throws {
+        let viewModel = makeViewModel()
+        _ = try await confirm(.response(statusCode: 503, body: Data()), on: viewModel)
+        harness.submitter.requestStatusCheck(wallet: "wallet-1")
+        appState.availableWallets.append(WalletInfoFixture.make(publicId: "wallet-2", label: "Other"))
+        appState.selectedWalletPublicId = "wallet-2"
+        XCTAssertEqual(viewModel.walletFilter, "wallet-1")
+
+        WalletPickerViewModel(api: harness.api, appState: appState, submitter: harness.submitter).selectWallet("wallet-2")
+
+        XCTAssertNil(harness.submitter.statusCheckWallet)
+        XCTAssertEqual(viewModel.walletFilter, "wallet-2")
+    }
+
     func testAnUnverifiedSessionWalletBlocksANewOrder() {
         let viewModel = makeViewModel()
         harness.session = OrderSubmitterHarness.session(wallet: "")

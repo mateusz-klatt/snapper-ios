@@ -96,12 +96,29 @@ actor FakeAuthService: AuthRefreshing {
         currentIdentity = identity
     }
 
-    /// Identities passed to ``createContext(for:ifCurrent:identity:)``.
+    /// Identities passed to ``createContext(for:ifCurrent:identity:scope:)``.
     var createContextIdentities: [String] = []
 
-    func createContext(for target: RequestTarget, ifCurrent pin: SessionPin, identity: String) async -> RequestContext? {
+    /// The scope the signed-in user holds; `nil` accepts any scope.
+    var heldScope: PendingOrderRecord.Scope?
+
+    func setHeldScope(_ scope: PendingOrderRecord.Scope?) {
+        heldScope = scope
+    }
+
+    private static func same(_ lhs: PendingOrderRecord.Scope, _ rhs: PendingOrderRecord.Scope) -> Bool {
+        lhs.username == rhs.username && lhs.delegate == rhs.delegate && lhs.desk == rhs.desk
+            && lhs.wallet == rhs.wallet && lhs.permissions.sorted() == rhs.permissions.sorted()
+    }
+
+    func createContext(
+        for target: RequestTarget,
+        ifCurrent pin: SessionPin,
+        identity: String,
+        scope: PendingOrderRecord.Scope
+    ) async -> RequestContext? {
         createContextIdentities.append(identity)
-        guard currentIdentity == identity else { return nil }
+        guard currentIdentity == identity, heldScope.map({ Self.same($0, scope) }) ?? true else { return nil }
         return await replayContext(for: target, ifCurrent: pin)
     }
 
