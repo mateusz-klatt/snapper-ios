@@ -525,10 +525,11 @@ struct HomeView: View {
     private func loadPendingAiReviewCount() async {
         pendingBadgeSeq += 1
         let token = pendingBadgeSeq
-        guard AiReviewsViewModel.showsPendingInbox(
-            delegatePublicId: authService.currentUser?.delegatePublicId,
-            canReadSignals: authService.hasPermission(.readSignals)
-        ) else {
+        guard authService.canAccess("ai-reviews"),
+              AiReviewsViewModel.showsPendingInbox(
+                  delegatePublicId: authService.currentUser?.delegatePublicId,
+                  canReadSignals: authService.hasPermission(.readSignals)
+              ) else {
             guard token == pendingBadgeSeq else { return }
             pendingAiReviewCount = 0
             return

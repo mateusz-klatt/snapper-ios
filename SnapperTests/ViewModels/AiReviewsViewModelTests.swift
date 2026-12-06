@@ -25,13 +25,14 @@ final class AiReviewsViewModelTests: XCTestCase {
     }
 
     /// Non-delegate session (the pre-inbox behavior): audit list only.
-    private func makeViewModel() -> AiReviewsViewModel {
+    private func makeViewModel(canReadAudit: Bool = true) -> AiReviewsViewModel {
         return AiReviewsViewModel(
             api: mockAPI,
             appState: appState,
             delegatePublicId: { nil },
             canReadSignals: { false },
-            canSubmitDecision: { false }
+            canSubmitDecision: { false },
+            canReadAudit: { canReadAudit }
         )
     }
 
@@ -39,14 +40,16 @@ final class AiReviewsViewModelTests: XCTestCase {
     private func makeDelegateViewModel(
         delegatePublicId: String? = "delegate-1",
         canReadSignals: Bool = true,
-        canSubmitDecision: Bool = true
+        canSubmitDecision: Bool = true,
+        canReadAudit: Bool = true
     ) -> AiReviewsViewModel {
         return AiReviewsViewModel(
             api: mockAPI,
             appState: appState,
             delegatePublicId: { delegatePublicId },
             canReadSignals: { canReadSignals },
-            canSubmitDecision: { canSubmitDecision }
+            canSubmitDecision: { canSubmitDecision },
+            canReadAudit: { canReadAudit }
         )
     }
 
@@ -92,7 +95,8 @@ final class AiReviewsViewModelTests: XCTestCase {
             deadline: Self.baseTimestamp.addingTimeInterval(3600),
             fanoutAfter: Self.baseTimestamp,
             instrument: instrument,
-            signalEnvelope: nil
+            signalEnvelope: nil,
+            canDecide: true
         )
     }
 
@@ -238,9 +242,9 @@ final class AiReviewsViewModelTests: XCTestCase {
         XCTAssertNil(viewModel.pendingLoadError)
     }
 
-    /// A pure `aiDelegate` holds no `read:ai_reviews`, so its audit fetch
-    /// fails while the inbox loads fine. The two feeds must commit
-    /// independently.
+    /// A delegate that also holds `read:ai_reviews` can still see its
+    /// audit fetch fail while the inbox loads fine. The two feeds must
+    /// commit independently.
     func testPendingSurvivesAuditFetchFailure() async {
         let viewModel = makeDelegateViewModel()
         let pending = [makePending(reviewPublicId: "r-1")]
@@ -255,6 +259,137 @@ final class AiReviewsViewModelTests: XCTestCase {
         XCTAssertNil(viewModel.pendingLoadError)
         XCTAssertNotNil(viewModel.loadError)
         XCTAssertTrue(viewModel.reviews.isEmpty)
+    }
+
+    /// Issue #283: a pure delegate (`submit:ai_review_decision` and
+    /// `read:signals`, no `read:ai_reviews`) must never request the audit
+    /// list, which would 403. It sees the inbox alone, with no Decisions
+    /// segment and no load error.
+    func testDelegateWithoutAuditPermissionNeverFetchesAuditList() async {
+        let viewModel = makeDelegateViewModel(canReadAudit: false)
+        let auditCalls = AiReviewsReloadCounter()
+        let pending = [makePending(reviewPublicId: "r-1")]
+        mockAPI.fetchAiReviewsHandler = {
+            await auditCalls.increment()
+            throw APIError.httpError(403)
+        }
+        mockAPI.fetchPendingAiReviewsHandler = {
+            PendingReviewListResponse(items: pending, count: pending.count)
+        }
+
+        await viewModel.load()
+        await viewModel.load()
+
+        let calls = await auditCalls.value
+        XCTAssertEqual(calls, 0, "GET /api/ai-reviews is never requested without read:ai_reviews")
+        XCTAssertEqual(viewModel.pending.map(\.reviewPublicId), ["r-1"])
+        XCTAssertNil(viewModel.loadError)
+        XCTAssertNil(viewModel.pendingLoadError)
+        XCTAssertTrue(viewModel.reviews.isEmpty)
+        XCTAssertFalse(viewModel.showsDecisions)
+        XCTAssertEqual(viewModel.segments, [.pending])
+    }
+
+    /// Admin and other non-delegate sessions holding `read:ai_reviews`
+    /// keep the audit list exactly as before: it is fetched, and it is
+    /// the only segment, so no picker is shown.
+    func testAuditOnlySessionStillFetchesAuditList() async {
+        let viewModel = makeViewModel()
+        let auditCalls = AiReviewsReloadCounter()
+        let reviews = [makeReview(reviewPublicId: "audit-1")]
+        mockAPI.fetchAiReviewsHandler = {
+            await auditCalls.increment()
+            return reviews
+        }
+
+        await viewModel.load()
+
+        let calls = await auditCalls.value
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(viewModel.reviews.map(\.reviewPublicId), ["audit-1"])
+        XCTAssertNil(viewModel.loadError)
+        XCTAssertEqual(viewModel.segments, [.decisions])
+    }
+
+    /// A delegate that also holds `read:ai_reviews` gets both feeds and
+    /// both segments.
+    func testDelegateWithAuditPermissionGetsBothSegments() async {
+        let viewModel = makeDelegateViewModel(canReadAudit: true)
+        await primeDelegate(viewModel: viewModel)
+
+        XCTAssertEqual(viewModel.segments, [.pending, .decisions])
+        XCTAssertEqual(viewModel.reviews.map(\.reviewPublicId), ["audit-1"])
+        XCTAssertEqual(viewModel.pending.map(\.reviewPublicId), ["r-1"])
+    }
+
+    /// A session with neither surface requests nothing at all.
+    func testSessionWithoutAnySurfaceRequestsNothing() async {
+        let viewModel = makeViewModel(canReadAudit: false)
+        let calls = AiReviewsReloadCounter()
+        mockAPI.fetchAiReviewsHandler = {
+            await calls.increment()
+            return []
+        }
+        mockAPI.fetchPendingAiReviewsHandler = {
+            await calls.increment()
+            return PendingReviewListResponse(items: [], count: 0)
+        }
+
+        await viewModel.load()
+
+        let count = await calls.value
+        XCTAssertEqual(count, 0)
+        XCTAssertEqual(viewModel.segments, [])
+        XCTAssertNil(viewModel.loadError)
+    }
+
+    /// Losing `read:ai_reviews` while the screen is open clears the audit
+    /// rows and any audit error on the next load, without a request.
+    func testLosingAuditPermissionClearsReviewsOnNextLoad() async {
+        let canAudit = MutablePermission(true)
+        let viewModel = AiReviewsViewModel(
+            api: mockAPI,
+            appState: appState,
+            delegatePublicId: { "delegate-1" },
+            canReadSignals: { true },
+            canSubmitDecision: { true },
+            canReadAudit: { canAudit.value }
+        )
+        await primeDelegate(viewModel: viewModel)
+        XCTAssertEqual(viewModel.reviews.count, 1)
+        XCTAssertEqual(viewModel.segments, [.pending, .decisions])
+
+        let auditCalls = AiReviewsReloadCounter()
+        mockAPI.fetchAiReviewsHandler = {
+            await auditCalls.increment()
+            throw APIError.httpError(403)
+        }
+        canAudit.value = false
+        await viewModel.load()
+
+        let calls = await auditCalls.value
+        XCTAssertEqual(calls, 0)
+        XCTAssertTrue(viewModel.reviews.isEmpty)
+        XCTAssertNil(viewModel.loadError)
+        XCTAssertEqual(viewModel.segments, [.pending])
+    }
+
+    /// The segment set for every combination of the two surfaces.
+    func testSegmentsForEachPermissionCombination() {
+        XCTAssertEqual(AiReviewsViewModel.segments(showsPendingInbox: true, canReadAudit: true), [.pending, .decisions])
+        XCTAssertEqual(AiReviewsViewModel.segments(showsPendingInbox: true, canReadAudit: false), [.pending])
+        XCTAssertEqual(AiReviewsViewModel.segments(showsPendingInbox: false, canReadAudit: true), [.decisions])
+        XCTAssertEqual(AiReviewsViewModel.segments(showsPendingInbox: false, canReadAudit: false), [])
+    }
+
+    /// The rendered segment follows the selection while it is available
+    /// and otherwise falls back to the first available one.
+    func testResolvedSegmentFallsBackToAnAvailableSegment() {
+        XCTAssertEqual(AiReviewsViewModel.resolvedSegment(.pending, available: [.pending, .decisions]), .pending)
+        XCTAssertEqual(AiReviewsViewModel.resolvedSegment(.decisions, available: [.pending, .decisions]), .decisions)
+        XCTAssertEqual(AiReviewsViewModel.resolvedSegment(.decisions, available: [.pending]), .pending)
+        XCTAssertEqual(AiReviewsViewModel.resolvedSegment(.pending, available: [.decisions]), .decisions)
+        XCTAssertEqual(AiReviewsViewModel.resolvedSegment(.pending, available: []), .decisions)
     }
 
     func testPendingLoadErrorIsTypedAndKeepsCachedRows() async {
@@ -311,7 +446,8 @@ final class AiReviewsViewModelTests: XCTestCase {
             appState: appState,
             delegatePublicId: { identity.value },
             canReadSignals: { true },
-            canSubmitDecision: { true }
+            canSubmitDecision: { true },
+            canReadAudit: { true }
         )
         let pending = [makePending(reviewPublicId: "r-1")]
         mockAPI.fetchAiReviewsHandler = { [] }
@@ -505,7 +641,8 @@ final class AiReviewsViewModelTests: XCTestCase {
             appState: appState,
             delegatePublicId: { identity.value },
             canReadSignals: { true },
-            canSubmitDecision: { true }
+            canSubmitDecision: { true },
+            canReadAudit: { true }
         )
         await primeDelegate(viewModel: viewModel)
         let recorder = AiReviewDecisionRecorder()
@@ -536,7 +673,8 @@ final class AiReviewsViewModelTests: XCTestCase {
             appState: appState,
             delegatePublicId: { "delegate-1" },
             canReadSignals: { true },
-            canSubmitDecision: { canSubmit.value }
+            canSubmitDecision: { canSubmit.value },
+            canReadAudit: { true }
         )
         await primeDelegate(viewModel: viewModel)
         let recorder = AiReviewDecisionRecorder()
