@@ -48,6 +48,12 @@ class AuthService: ObservableObject {
     /// WebSocket handshake of that same session, so the launch does not
     /// rotate the refresh cookie a second time right away.
     private var handshakeToken: (token: String, expiresAt: Date, pin: SessionPin)?
+    /// True from a successful login until that session's first WebSocket
+    /// handshake. While it is set, the ws_token of a wallet scope is
+    /// kept in ``handshakeToken``, so a scope that completes before the
+    /// socket asks for `auth_required` does not leave the handshake to
+    /// rotate the refresh cookie a second time (#267).
+    private var awaitsFirstHandshake = false
 
     private let appStateProvider: @Sendable @MainActor () -> AppState
 
@@ -88,6 +94,7 @@ class AuthService: ObservableObject {
     func login(username: String, password: String) async {
         sessionEpoch &+= 1
         handshakeToken = nil
+        awaitsFirstHandshake = false
         let epoch = sessionEpoch
         guard let url = URL(string: "\(apiBaseURLProvider())\(AppConfig.Endpoints.login)") else {
             error = .invalidURL
@@ -169,6 +176,7 @@ class AuthService: ObservableObject {
                     self.error = .invalidResponse
                     return
                 }
+                awaitsFirstHandshake = sessionEpoch == epoch
                 isAuthenticated = true
                 await DeviceRegistrationService.shared().onLogin(
                     canRegister: hasPermission(.manageSelfAccount)
@@ -218,6 +226,7 @@ class AuthService: ObservableObject {
         refreshGeneration &+= 1
         sessionEpoch &+= 1
         handshakeToken = nil
+        awaitsFirstHandshake = false
 
         /// Cancel any in-flight refresh BEFORE tearing down local
         /// session state — without this, ``performRefresh()`` can
@@ -327,6 +336,7 @@ class AuthService: ObservableObject {
     func invalidatePendingRestore() {
         sessionEpoch &+= 1
         handshakeToken = nil
+        awaitsFirstHandshake = false
     }
 
     /// Restore the previous session on a cold start.
@@ -501,7 +511,11 @@ class AuthService: ObservableObject {
     /// a request, so a stale caller never refreshes the session that
     /// replaced its own.
     func refreshWsToken(pinnedTo pin: SessionPin) async -> WsTokenRefresh {
-        switch await rotate(payload: nil, pin: pin) {
+        Self.wsTokenRefresh(from: await rotate(payload: nil, pin: pin))
+    }
+
+    private static func wsTokenRefresh(from attempt: RefreshAttempt) -> WsTokenRefresh {
+        switch attempt {
         case .refreshed(let data):
             return .token(data.wsToken, expiresAt: data.wsTokenExp)
         case .redirectRefused:
@@ -517,20 +531,45 @@ class AuthService: ObservableObject {
 
     /// The handshake token for the session ``pin`` names. A caller that
     /// no longer owns that session gets ``WsTokenRefresh/superseded``
-    /// and leaves the restored token alone, so a stale handshake can
+    /// and leaves the stashed token alone, so a stale handshake can
     /// neither spend nor see the current session's token. Otherwise the
-    /// restored token is taken out before it is checked, so it is used
-    /// at most once, and only while it belongs to ``pin`` and passes
-    /// ``HandshakeTokenLifetime``.
+    /// stashed token (from a cold-start restore, or from a wallet scope
+    /// that ran between login and this first handshake) is taken out
+    /// before it is checked, so it is used at most once, and only while
+    /// it belongs to ``pin`` and passes ``HandshakeTokenLifetime``.
+    ///
+    /// Without a usable stashed token the session is rotated. While the
+    /// signed-in session has no wallet scope yet, as right after a
+    /// login, that rotation carries the persisted wallet selection as
+    /// its hint, like ``restoreSession()`` does. The wallet picker's
+    /// automatic scope then finds the session already scoped, or joins
+    /// the rotation in flight, instead of rotating it again (#267).
     func handshakeWsToken(pinnedTo pin: SessionPin) async -> WsTokenRefresh {
         guard callerOwnsSession(pin) else { return .superseded }
+        awaitsFirstHandshake = false
         if let stashed = handshakeToken {
             handshakeToken = nil
             if stashed.pin == pin, HandshakeTokenLifetime.isUsable(expiringAt: stashed.expiresAt) {
                 return .token(stashed.token, expiresAt: stashed.expiresAt)
             }
         }
-        return await refreshWsToken(pinnedTo: pin)
+        return Self.wsTokenRefresh(from: await rotate(payload: pendingWalletScopeHint(), pin: pin))
+    }
+
+    /// The persisted wallet selection as a refresh hint, but only while
+    /// the signed-in session has no wallet scope and only for a wallet
+    /// the backend has not rejected in this session. A rejected wallet
+    /// is never sent: ``rotate(payload:pin:)`` would refuse it without a
+    /// request, and a handshake must not read that as a session
+    /// rejection.
+    private func pendingWalletScopeHint() -> RefreshTokenPayload? {
+        guard let user = currentUser, user.activeWalletPublicId == nil else { return nil }
+        let appState = appStateProvider()
+        guard let selected = appState.selectedWalletPublicId,
+              !appState.rejectedWalletIds.contains(selected) else {
+            return nil
+        }
+        return RefreshTokenPayload(activeWalletPublicId: selected, clearActiveWallet: nil)
     }
 
     /// The session as it is now; see ``SessionPin``.
@@ -583,13 +622,29 @@ class AuthService: ObservableObject {
         if currentUser?.activeWalletPublicId == publicId {
             return true
         }
-        let fresh = await refresh(
+        let pin = sessionPin()
+        let fresh = await rotate(
             payload: RefreshTokenPayload(
                 activeWalletPublicId: publicId,
                 clearActiveWallet: nil
-            )
-        )
+            ),
+            pin: pin
+        ).data
+        if let fresh {
+            keepForFirstHandshake(fresh, pin: pin)
+        }
         return fresh?.user.activeWalletPublicId == publicId
+    }
+
+    /// Keep the ws_token a wallet scope minted for the first WebSocket
+    /// handshake after a login, while ``pin`` is still current. Wallet
+    /// scoping never sends its ws_token anywhere, so the handshake is
+    /// its only user and the single-use token is spent at most once.
+    /// The first handshake clears ``awaitsFirstHandshake``, so a scope
+    /// it joined, or any later scope, keeps nothing.
+    private func keepForFirstHandshake(_ fresh: RefreshData, pin: SessionPin) {
+        guard awaitsFirstHandshake, isSessionCurrent(pin) else { return }
+        handshakeToken = (fresh.wsToken, fresh.wsTokenExp, pin)
     }
 
     private func refresh(payload: RefreshTokenPayload? = nil) async -> RefreshData? {
@@ -634,11 +689,24 @@ class AuthService: ObservableObject {
         /// instead of starting concurrent one-use refresh rotations. A
         /// superseded rotation ends the wait: its session is gone, so no
         /// new request may carry this caller's wallet hint.
+        ///
+        /// A rotation that rejected the requested wallet while this caller
+        /// waited (a 404 "wallet not found", recovered by the hintless
+        /// retry) ends the wait too, with that rotation's own result. The
+        /// wallet is never sent again, and turning the shared result into
+        /// ``RefreshAttempt/rejected`` would make a joined handshake log
+        /// out a session the retry has just recovered, or log out on a
+        /// transient retry failure. A recovered result does not carry the
+        /// wallet, so ``selectActiveWallet(_:)`` still reports false.
         while let existing = refreshTask {
             let fresh = await existing.value
             guard callerOwnsSession(pin) else { return .superseded }
             if case .superseded = fresh { return .superseded }
             if refreshResult(fresh.data, satisfies: payload) {
+                return fresh
+            }
+            if let requestedWalletId = payload?.activeWalletPublicId,
+               appStateProvider().rejectedWalletIds.contains(requestedWalletId) {
                 return fresh
             }
         }

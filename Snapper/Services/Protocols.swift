@@ -12,9 +12,11 @@ import Foundation
 protocol AuthRefreshing: AnyObject, Sendable {
     /// The token for a WebSocket handshake of the session ``pin``
     /// names. The first handshake after a cold-start restore reuses the
-    /// token that restore minted, once, while ``pin`` is still current
-    /// and the token passes ``HandshakeTokenLifetime``; otherwise this
-    /// is ``refreshWsToken(pinnedTo:)``. A stale pin reports
+    /// token that restore minted, and the first handshake after a login
+    /// reuses the token of a wallet scope that completed before it, once,
+    /// while ``pin`` is still current and the token passes
+    /// ``HandshakeTokenLifetime``; otherwise the session is rotated, with
+    /// the persisted wallet as hint while the session is still unscoped. A stale pin reports
     /// ``WsTokenRefresh/superseded`` without consuming the restored
     /// token or sending a request.
     func handshakeWsToken(pinnedTo pin: SessionPin) async -> WsTokenRefresh
