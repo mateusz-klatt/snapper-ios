@@ -36,7 +36,9 @@ final class NewOrderSheetViewModelTests: XCTestCase {
             walletIsPaper: walletIsPaper,
             defaultExchange: defaultExchange,
             api: mockAPI,
-            idempotencyKey: idempotencyKey
+            idempotencyKey: idempotencyKey,
+            sessionProvider: { OrderSubmitterHarness.session() },
+            createGate: { true }
         )
     }
 
@@ -629,4 +631,16 @@ private actor CapturedBody {
 private actor KeyCollector {
     private(set) var keys: [String] = []
     func append(_ key: String) { keys.append(key) }
+}
+
+/// The pre-review test contract, expressed through Review and Confirm:
+/// review the form, arm Confirm at once, and confirm with the review's
+/// token, handing the reviewed body to ``onSubmit``.
+extension NewOrderSheetViewModel {
+    @discardableResult
+    func submit(via onSubmit: (CreateOrderBody) async -> Bool) async -> Bool {
+        guard beginReview(), let token = review?.token else { return false }
+        armConfirm(token: token)
+        return await confirm(token: token) { await onSubmit($0.body) }
+    }
 }

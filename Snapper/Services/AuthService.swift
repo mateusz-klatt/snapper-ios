@@ -539,8 +539,13 @@ class AuthService: ObservableObject {
         return RequestContext(pin: pin, baseURL: pin.baseURL, target: target)
     }
 
-    func createContext(for target: RequestTarget, ifCurrent pin: SessionPin, identity: String) -> RequestContext? {
-        guard currentUser?.publicId == identity else { return nil }
+    func createContext(
+        for target: RequestTarget,
+        ifCurrent pin: SessionPin,
+        identity: String,
+        scope: PendingOrderRecord.Scope
+    ) -> RequestContext? {
+        guard let user = currentUser, user.publicId == identity, scope.isHeld(by: user) else { return nil }
         return replayContext(for: target, ifCurrent: pin)
     }
 

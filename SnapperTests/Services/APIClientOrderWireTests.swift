@@ -163,6 +163,56 @@ final class APIClientOrderWireTests: XCTestCase {
         }
     }
 
+    /// The session's scope changed after review (here the active
+    /// wallet): the first send is never built.
+    func testAChangedScopeSendsNothingOnTheFirstSend() async throws {
+        let auth = await Self.auth()
+        await auth.setHeldScope(Self.otherScope)
+        let client = makeClient(auth: auth)
+        let recorder = recorder
+        MockURLProtocol.requestHandler = { request in
+            recorder.record(request)
+            return Self.answer(201, PendingOrderFixture.createdBody)
+        }
+        let create = try await reserve()
+
+        let attempt = await client.createOrder(create, pin: Self.pin)
+
+        XCTAssertEqual(recorder.count, 0)
+        guard case .failure(.notSent) = attempt else {
+            return XCTFail("Expected notSent, got \(attempt).")
+        }
+    }
+
+    /// A coalesced refresh that changed the scope (a wallet switch, a new
+    /// desk or permissions) keeps the pin: the replay is still refused
+    /// and the attempt is unknown, never re-sent under the new scope.
+    func testAScopeChangeBeforeTheReplaySendsNoReplay() async throws {
+        let auth = await Self.auth(nextToken: "fresh")
+        await auth.setHeldScope(PendingOrderFixture.scope)
+        await auth.setRefreshBarrier { await auth.setHeldScope(Self.otherScope) }
+        let client = makeClient(auth: auth)
+        let recorder = recorder
+        MockURLProtocol.requestHandler = { request in
+            recorder.record(request)
+            return MockURLProtocol.errorResponse(statusCode: 401, message: "Token expired")
+        }
+        let create = try await reserve()
+        XCTAssertEqual(create.scope.wallet, "wallet-1")
+
+        let attempt = await client.createOrder(create, pin: Self.pin)
+
+        XCTAssertEqual(recorder.count, 1, "The replay is checked against the scope too.")
+        guard case .failure(.superseded) = attempt, case .unknown = CreateOrderClassifier.classifyCreate(attempt, isRetry: false) else {
+            return XCTFail("Expected an unknown superseded replay, got \(attempt).")
+        }
+    }
+
+    nonisolated private static let otherScope = PendingOrderRecord.Scope(
+        username: "alice", delegate: nil, desk: "desk-1", wallet: "wallet-2",
+        walletLabel: "Other", permissions: ["create:orders", "read:orders"]
+    )
+
     /// One token, one attempt: a second use sends nothing, even after
     /// the first use was refused before sending. A new attempt needs a
     /// rearm.

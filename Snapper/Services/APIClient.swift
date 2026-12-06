@@ -192,6 +192,7 @@ final class APIClient: Sendable, APIClientProtocol {
     private struct BoundCreate: Sendable {
         let pin: SessionPin
         let identity: String
+        let scope: PendingOrderRecord.Scope
         let wire: Data
     }
 
@@ -201,8 +202,11 @@ final class APIClient: Sendable, APIClientProtocol {
     /// in between them. A replay carries the original request's pin and
     /// is built only while that pin is still current. A bound create's
     /// first send AND its replay are built only while its expected pin
-    /// is current AND the signed-in user is the record's namespace user,
-    /// in one ``createContext`` step. Other calls leave
+    /// is current AND the signed-in user is the record's namespace user
+    /// AND still holds the record's scope (active wallet, desk, delegate,
+    /// permissions), in one ``createContext`` step. A refusal sends
+    /// nothing: not sent on the first send, superseded (unknown) on the
+    /// replay. Other calls leave
     /// cookies to URLSession's automatic handling, from the same jar the
     /// CSRF token is read from.
     private func requestContext(
@@ -222,7 +226,8 @@ final class APIClient: Sendable, APIClientProtocol {
             let context = await authService.createContext(
                 for: target,
                 ifCurrent: pin ?? bound.pin,
-                identity: bound.identity
+                identity: bound.identity,
+                scope: bound.scope
             )
             guard let context else {
                 if pin != nil {
@@ -647,7 +652,7 @@ final class APIClient: Sendable, APIClientProtocol {
                 endpoint: AppConfig.Endpoints.orders,
                 method: "POST",
                 body: nil,
-                bound: BoundCreate(pin: pin, identity: create.namespace.identity, wire: create.wire)
+                bound: BoundCreate(pin: pin, identity: create.namespace.identity, scope: create.scope, wire: create.wire)
             )
             return .response(statusCode: statusCode, body: data)
         } catch {
