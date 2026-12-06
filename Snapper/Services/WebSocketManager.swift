@@ -53,6 +53,14 @@ class WebSocketManager: ObservableObject {
     /// ``connect()`` starts fresh.
     private var consecutiveRedirectRefusals = 0
     private let maxConsecutiveRedirectRefusals = 3
+    /// A handshake token that arrived after its socket had already been
+    /// replaced, kept for the replacement's handshake. Without it, a
+    /// token fetch that keeps finishing just after the server's
+    /// handshake deadline would make every reconnect time out again. It
+    /// is used only for the session it was minted for and only within
+    /// ``carriedHandshakeTokenLifetime``.
+    private var carriedHandshakeToken: (token: String, pin: SessionPin, receivedAt: Date)?
+    private let carriedHandshakeTokenLifetime: TimeInterval = 60
 
     /// Confirmed subscriptions — survive reconnects so the dispatcher can
     /// replay them on the next `auth_complete`.
@@ -129,6 +137,7 @@ class WebSocketManager: ObservableObject {
     func disconnect() {
         shouldReconnect = false
         consecutiveRedirectRefusals = 0
+        carriedHandshakeToken = nil
         intentionalDisconnect = true
         reconnectAttempts = 0
         pingTimer?.invalidate()
@@ -335,6 +344,13 @@ class WebSocketManager: ObservableObject {
         case "auth_failed":
             let reason = json["reason"] as? String ?? "unknown"
             logger.error("WebSocket auth rejected by server: \(reason)")
+            /// A handshake that missed the server's deadline says nothing
+            /// about the session: reconnect with backoff instead of
+            /// signing the user out.
+            if reason == "timeout" {
+                dropSocket()
+                return
+            }
             /// Server rejection is also terminal — route through the same
             /// logout flow as client-side refresh failure so the UI
             /// consistently falls back to LoginView.
@@ -571,8 +587,19 @@ class WebSocketManager: ObservableObject {
 
     private func performAuthentication() async {
         let socket = webSocketTask
-        let refresh = await authService.refreshWsToken()
-        guard ownsSocket(socket) else { return }
+        let pin = await authService.sessionPin()
+        let refresh: WsTokenRefresh
+        if let carried = await takeCarriedHandshakeToken() {
+            refresh = .token(carried)
+        } else {
+            refresh = await authService.handshakeWsToken()
+        }
+        guard ownsSocket(socket) else {
+            if case .token(let token) = refresh {
+                carryLateHandshakeToken(token, pin: pin)
+            }
+            return
+        }
         switch refresh {
         case .token(let token):
             sendEnvelope(["type": "authenticate", "ws_token": token], counter: .control)
@@ -582,10 +609,33 @@ class WebSocketManager: ObservableObject {
         case .superseded:
             logger.info("ws_token refresh for WebSocket auth was superseded by a session change — reconnecting later")
             dropSocket()
-        case .failed:
-            logger.error("Failed to get ws_token for WebSocket auth — forcing logout")
+        case .unavailable:
+            logger.error("ws_token refresh for WebSocket auth failed transiently — reconnecting later")
+            dropSocket()
+        case .rejected:
+            logger.error("The backend rejected the session while fetching a ws_token for WebSocket auth — forcing logout")
             await enterAuthFailedAndLogout(reason: LocaleStrings.localized("errors.websocket.tokenRefresh", in: AppState.shared.locale.catalogLanguage))
         }
+    }
+
+    /// Keep a token whose socket was replaced while the fetch ran, for
+    /// the replacement's handshake. A cancelled task (an explicit
+    /// disconnect) or a manager that stopped reconnecting keeps nothing.
+    private func carryLateHandshakeToken(_ token: String, pin: SessionPin) {
+        guard !Task.isCancelled, shouldReconnect else { return }
+        carriedHandshakeToken = (token, pin, Date())
+    }
+
+    /// The carried token, once, while it is fresh and its session is
+    /// still the current one.
+    private func takeCarriedHandshakeToken() async -> String? {
+        guard let carried = carriedHandshakeToken else { return nil }
+        carriedHandshakeToken = nil
+        guard Date().timeIntervalSince(carried.receivedAt) < carriedHandshakeTokenLifetime,
+              await authService.isSessionCurrent(carried.pin) else {
+            return nil
+        }
+        return carried.token
     }
 
     private func performReauthentication() async {
@@ -601,8 +651,11 @@ class WebSocketManager: ObservableObject {
         case .superseded:
             logger.info("ws_token refresh for reauth was superseded by a session change — reconnecting later")
             dropSocket()
-        case .failed:
-            logger.error("Failed to get ws_token for reauth — forcing logout")
+        case .unavailable:
+            logger.error("ws_token refresh for reauth failed transiently — reconnecting later")
+            dropSocket()
+        case .rejected:
+            logger.error("The backend rejected the session while fetching a ws_token for reauth — forcing logout")
             await enterAuthFailedAndLogout(reason: LocaleStrings.localized("errors.websocket.tokenRefresh", in: AppState.shared.locale.catalogLanguage))
         }
     }

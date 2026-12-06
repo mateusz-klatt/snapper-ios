@@ -33,11 +33,34 @@ actor FakeAuthService: AuthRefreshing {
         if let nextOutcome {
             return nextOutcome
         }
-        return nextToken.map(WsTokenRefresh.token) ?? .failed
+        return nextToken.map(WsTokenRefresh.token) ?? .rejected
     }
 
     func logout() async {
         logoutCalls += 1
+    }
+
+    /// Calls to ``handshakeWsToken()``.
+    var handshakeCalls: Int = 0
+    /// When set, ``handshakeWsToken()`` hands this out once without a
+    /// refresh, like a token minted by a cold-start restore.
+    var stashedHandshakeToken: String?
+
+    func setStashedHandshakeToken(_ token: String?) {
+        stashedHandshakeToken = token
+    }
+
+    func handshakeWsToken() async -> WsTokenRefresh {
+        handshakeCalls += 1
+        if let stashed = stashedHandshakeToken {
+            stashedHandshakeToken = nil
+            return .token(stashed)
+        }
+        return await refreshWsToken()
+    }
+
+    func setCurrentPin(_ pin: SessionPin) {
+        currentPin = pin
     }
 
     /// Pin handed out by ``sessionPin()``.

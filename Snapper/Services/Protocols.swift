@@ -7,6 +7,11 @@ import Foundation
 /// deterministically without hitting a network.
 protocol AuthRefreshing: AnyObject, Sendable {
     func refreshWsToken() async -> WsTokenRefresh
+    /// The token for a WebSocket handshake. The first handshake after a
+    /// cold-start restore reuses the token that restore minted, once,
+    /// while it is still the current session's and not about to expire;
+    /// otherwise this is ``refreshWsToken()``.
+    func handshakeWsToken() async -> WsTokenRefresh
     func logout() async
     /// The session as it is now. ``APIClient`` captures it before it
     /// sends a request, so the request's 401 recovery acts only for that
@@ -79,8 +84,13 @@ struct SessionPin: Sendable, Equatable {
 /// ``WebSocketManager`` see it.
 enum WsTokenRefresh: Sendable, Equatable {
     case token(String)
-    /// The refresh failed. Callers end the session, as they always have.
-    case failed
+    /// The backend refused the session (a 4xx other than 408 or 429), or
+    /// no user is signed in. Callers end the session.
+    case rejected
+    /// The refresh failed in transport, timed out, was throttled or got
+    /// a server error. That says nothing about the session, so callers
+    /// fail the current operation and never log out.
+    case unavailable
     /// ``SameOriginRedirectPolicy`` refused the backend's answer (an
     /// auth redirect of any kind, or a response from another origin).
     /// That says
