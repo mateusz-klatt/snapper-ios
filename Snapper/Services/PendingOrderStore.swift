@@ -263,6 +263,16 @@ actor PendingOrderStore {
         }
     }
 
+    /// Make an empty slot durably empty: when ``namespace``'s slot reads
+    /// empty, full-sync ``orders/`` so an earlier unlink whose directory
+    /// sync failed cannot come back after a power loss, and return `true`.
+    /// Returns `false`, syncing nothing, when the slot holds a record or an
+    /// unreadable file; throws when the sync fails. A missing ``orders/``
+    /// holds nothing to sync.
+    func confirmEmpty(_ namespace: PendingOrderNamespace) async throws -> Bool {
+        try await perform { try $0.syncEmpty(namespace) }
+    }
+
     /// Take the in-memory claim on ``namespace``. Send, Retry,
     /// Acknowledge and Clear each hold it while they run, so they
     /// exclude each other across view-model instances. Returns `false`
@@ -436,6 +446,13 @@ struct PendingOrderFiles: Sendable {
             throw PendingOrderStoreError.io(operation: "unlink", errno: errno)
         }
         try syncDirectory(ordersDirectory)
+    }
+
+    func syncEmpty(_ namespace: PendingOrderNamespace) throws -> Bool {
+        guard try read(namespace) == .empty else { return false }
+        guard FileManager.default.fileExists(atPath: ordersDirectory.path) else { return true }
+        try syncDirectory(ordersDirectory)
+        return true
     }
 
     private func writeDurably(_ data: Data, to destination: URL) throws {

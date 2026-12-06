@@ -52,7 +52,7 @@ final class OrdersViewModelPendingOrderTests: XCTestCase {
 
         XCTAssertTrue(result)
         XCTAssertNil(viewModel.newOrderPresentation, "The sheet closes; the shell banner takes over")
-        XCTAssertNil(viewModel.submitError)
+        XCTAssertNil(viewModel.newOrderError)
         XCTAssertEqual(harness.submitter.unresolved?.kind, .unknown)
         XCTAssertFalse(viewModel.canBeginNewOrder)
         XCTAssertNil(viewModel.beginNewOrderPresentation(), "The + button is refused while the order is unresolved")
@@ -79,7 +79,7 @@ final class OrdersViewModelPendingOrderTests: XCTestCase {
 
         XCTAssertFalse(result)
         XCTAssertEqual(viewModel.newOrderPresentation?.id, presentation.id)
-        XCTAssertEqual(viewModel.submitError, "Couldn't submit the order. Try again.\nCaps exceeded")
+        XCTAssertEqual(viewModel.newOrderError, "Couldn't submit the order. Try again.\nCaps exceeded")
         XCTAssertTrue(viewModel.canBeginNewOrder)
     }
 
@@ -91,7 +91,7 @@ final class OrdersViewModelPendingOrderTests: XCTestCase {
 
         XCTAssertFalse(result)
         XCTAssertEqual(
-            viewModel.submitError,
+            viewModel.newOrderError,
             "This device's storage couldn't save the order safely, so it wasn't sent."
         )
     }
@@ -105,7 +105,7 @@ final class OrdersViewModelPendingOrderTests: XCTestCase {
         let result = await viewModel.confirmNewOrder(review: broken, presentationID: presentation.id)
 
         XCTAssertFalse(result)
-        XCTAssertEqual(viewModel.submitError, "Couldn't save the order on this device, so it wasn't sent. Try again.")
+        XCTAssertEqual(viewModel.newOrderError, "Couldn't save the order on this device, so it wasn't sent. Try again.")
     }
 
     func testABlockedConfirmSaysAnotherOrderIsUnresolved() async throws {
@@ -117,7 +117,7 @@ final class OrdersViewModelPendingOrderTests: XCTestCase {
 
         XCTAssertFalse(result)
         XCTAssertEqual(
-            viewModel.submitError,
+            viewModel.newOrderError,
             "Another order is still unresolved. Resolve it before placing a new one."
         )
     }
@@ -134,8 +134,124 @@ final class OrdersViewModelPendingOrderTests: XCTestCase {
         let result = await viewModel.confirmNewOrder(review: try harness.review(), presentationID: presentation.id)
 
         XCTAssertFalse(result)
-        XCTAssertNil(viewModel.submitError, "Alice's refusal is not shown to Bob")
+        XCTAssertNil(viewModel.newOrderError, "Alice's refusal is not shown to Bob")
         XCTAssertEqual(viewModel.newOrderPresentation?.id, presentation.id)
+    }
+
+    /// A refusal whose record could not be cleared closes the sheet: the
+    /// gate is closed, so Review could never be tapped again, and the
+    /// shell banner offers "Clear local record".
+    func testARefusalWithAStuckRecordHandsOverToTheBanner() async throws {
+        let viewModel = makeViewModel()
+        let syncer = harness.syncer
+        harness.api.createOrderWireHandler = { _, _ in
+            syncer.failing = true
+            return .response(statusCode: 422, body: Data())
+        }
+        let presentation = try XCTUnwrap(viewModel.beginNewOrderPresentation())
+
+        let result = await viewModel.confirmNewOrder(review: try harness.review(), presentationID: presentation.id)
+
+        XCTAssertTrue(result)
+        XCTAssertNil(viewModel.newOrderPresentation)
+        XCTAssertNil(viewModel.newOrderError)
+        XCTAssertEqual(harness.submitter.unresolved?.kind, .stuck(created: false))
+    }
+
+    /// Check Orders shows the unresolved order's wallet even while another
+    /// wallet is selected, says so, and goes back on request.
+    func testCheckOrdersShowsTheRecordWalletNotTheSelectedOne() async throws {
+        let viewModel = makeViewModel()
+        _ = try await confirm(.response(statusCode: 503, body: Data()), on: viewModel)
+        appState.availableWallets.append(WalletInfoFixture.make(publicId: "wallet-2", label: "Other"))
+        appState.selectedWalletPublicId = "wallet-2"
+        harness.session = OrderSubmitterHarness.session(wallet: "wallet-2")
+        viewModel.orders = [
+            Self.order(publicId: "placed-in-main", wallet: "wallet-1"),
+            Self.order(publicId: "other", wallet: "wallet-2"),
+        ]
+        XCTAssertEqual(viewModel.filteredOpen.map(\.publicId), ["other"], "The selected wallet hides the order")
+        XCTAssertEqual(harness.submitter.unresolved?.isParked, true)
+
+        harness.submitter.requestStatusCheck(wallet: harness.submitter.unresolved?.wallet)
+
+        XCTAssertEqual(viewModel.walletFilter, "wallet-1")
+        XCTAssertEqual(viewModel.filteredOpen.map(\.publicId), ["placed-in-main"])
+        XCTAssertEqual(viewModel.filteredRecent.map(\.publicId), ["placed-in-main"])
+        XCTAssertEqual(viewModel.statusCheckWalletLabel, "Main")
+
+        viewModel.showSelectedWallet()
+        XCTAssertEqual(viewModel.walletFilter, "wallet-2")
+        XCTAssertNil(viewModel.statusCheckWalletLabel)
+    }
+
+    func testTheScopeNoticeIsHiddenWhenTheRecordWalletIsSelected() async throws {
+        let viewModel = makeViewModel()
+        _ = try await confirm(.response(statusCode: 503, body: Data()), on: viewModel)
+        harness.submitter.requestStatusCheck(wallet: "wallet-1")
+        XCTAssertEqual(viewModel.walletFilter, "wallet-1")
+        XCTAssertNil(viewModel.statusCheckWalletLabel)
+        harness.submitter.requestStatusCheck(wallet: "wallet-9")
+        XCTAssertEqual(viewModel.statusCheckWalletLabel, "wallet-9", "Without a matching banner the ID is shown")
+    }
+
+    func testAnUnverifiedSessionWalletBlocksANewOrder() {
+        let viewModel = makeViewModel()
+        harness.session = OrderSubmitterHarness.session(wallet: "")
+        XCTAssertFalse(viewModel.canBeginNewOrder)
+        XCTAssertNil(viewModel.beginNewOrderPresentation())
+    }
+
+    func testOpeningOrClosingASheetClearsItsError() throws {
+        let viewModel = makeViewModel()
+        let first = try XCTUnwrap(viewModel.beginNewOrderPresentation())
+        viewModel.newOrderError = "Refused"
+        viewModel.submitError = "Cancel failed"
+        viewModel.endNewOrderPresentation(id: first.id)
+        XCTAssertNil(viewModel.newOrderError, "No stale sheet error after a dismissal")
+        XCTAssertEqual(viewModel.submitError, "Cancel failed", "The Orders alert keeps only its own errors")
+        viewModel.newOrderError = "Stale"
+        _ = viewModel.beginNewOrderPresentation()
+        XCTAssertNil(viewModel.newOrderError)
+    }
+
+    private static func order(publicId: String, wallet: String) -> OrderStatus {
+        let timestamp = Date(timeIntervalSince1970: 1_796_000_000)
+        return OrderData(
+            type: "order_data",
+            sequenceId: 1,
+            publicId: publicId,
+            timestamp: timestamp,
+            sessionId: "session-258",
+            topic: nil,
+            exchangeOrderId: nil,
+            clientOrderId: "cli-\(publicId)",
+            instrument: "BTC/USD",
+            exchange: "kraken",
+            mode: nil,
+            side: "buy",
+            status: "open",
+            orderType: "market",
+            size: 0.5,
+            filledSize: 0.0,
+            price: nil,
+            averagePrice: nil,
+            reason: nil,
+            timeInForce: nil,
+            error: nil,
+            createdAt: timestamp,
+            updatedAt: nil,
+            leverage: nil,
+            reduceOnly: nil,
+            walletPublicId: wallet,
+            operatorPublicId: nil,
+            userPublicId: nil,
+            planPublicId: nil,
+            pairedGroupId: nil,
+            pairedGroupSize: nil,
+            pairedGroupIndex: nil,
+            pairedGroupPolicy: nil
+        )
     }
 
     func testRejectionMessageWithoutDetailIsTheGenericCopy() {

@@ -766,5 +766,7 @@ enum ExpectedKeys {
         "orders.pending.dismiss.message",
         "orders.pending.error.clearFailed",
         "settings.logout.pendingOrderWarning",
+        "orders.walletFilter.pendingOrder",
+        "orders.walletFilter.showSelected",
         ]).union(englishOnlyRollout)
 }

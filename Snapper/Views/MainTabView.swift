@@ -153,6 +153,7 @@ struct MainTabView: View {
                     .tag("settings")
             }
         }
+        .disabled(submitter.isBusy)
         .safeAreaInset(edge: .top, spacing: 0) {
             if let order = submitter.unresolved {
                 UnresolvedOrderBanner(
@@ -166,7 +167,7 @@ struct MainTabView: View {
                     now: Date(),
                     onCheckOrders: {
                         selectedTab = "orders"
-                        submitter.requestStatusCheck()
+                        submitter.requestStatusCheck(wallet: order.wallet)
                     },
                     onRetry: { Task { await submitter.retry() } },
                     onDismiss: { Task { await submitter.acknowledge() } },

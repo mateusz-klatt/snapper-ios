@@ -148,7 +148,10 @@ owned by `OrderSubmitter`, a process-wide `@MainActor` state machine over
 
 - **Review, then Confirm.** Review freezes the body, mints the envelope
   and encodes the wire bytes once, and captures the session (backend,
-  user, desk, delegate, wallet and permissions). Confirm sits at the
+  user, desk, delegate, wallet and permissions). The wallet counts only
+  when the selection is the backend session's active wallet and one of
+  the loaded wallets; otherwise nothing can be reviewed and a record
+  stays parked. Confirm sits at the
   bottom of the form, away from the toolbar's Review button. It arms
   600 ms after the review appears and carries the review's token, and the
   first Confirm spends that token.
@@ -169,7 +172,13 @@ owned by `OrderSubmitter`, a process-wide `@MainActor` state machine over
   order shows `UnresolvedOrderBanner` above every tab, whatever the
   Orders permissions. The banner offers Check Orders, Retry (only in the
   exact scope the order was reviewed in) and Dismiss (after a warning
-  that the order may have been placed). While a record, an unreadable
+  that the order may have been placed). Check Orders scopes the Orders
+  list to the order's own wallet, with a notice and a button back to the
+  selected wallet. Dismiss clears only once the slot is durably empty
+  (the unlink and a synced `orders/` directory); otherwise the gate
+  stays closed and the banner says the record could not be cleared.
+  A created order closes its sheet at once, before the list reloads.
+  While a record, an unreadable
   slot, a remembered outcome or a send exists, the `+` button and Review
   are refused. While a send runs, the shell takes no taps. Logout warns
   but is never blocked; the record reappears on the next sign-in to the

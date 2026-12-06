@@ -42,6 +42,12 @@ struct OrdersView: View {
                 .pickerStyle(.segmented)
                 .padding()
 
+                if let label = viewModel?.statusCheckWalletLabel {
+                    OrdersWalletScopeNotice(label: label, language: appState.locale.catalogLanguage) {
+                        viewModel?.showSelectedWallet()
+                    }
+                }
+
                 List {
                     if let viewModel {
                         if OrdersViewModel.shouldShowLoadingPlaceholder(
@@ -161,7 +167,7 @@ struct OrdersView: View {
                     onConfirm: { review in
                         await viewModel.confirmNewOrder(review: review, presentationID: presentation.id)
                     },
-                    errorMessage: { viewModel.submitError }
+                    errorMessage: { viewModel.newOrderError }
                 )
                 .id(presentation.id)
                 .onDisappear {
@@ -402,5 +408,38 @@ struct OrdersView_Previews: PreviewProvider {
         OrdersView()
             .environment(AppState.shared)
             .environmentObject(AuthService.shared)
+    }
+}
+
+/// Shown above the Orders list while Check Orders has scoped it to the
+/// unresolved order's wallet rather than the selected one, so the filter
+/// is never invisible, with a button back to the selected wallet.
+struct OrdersWalletScopeNotice: View {
+    let label: String
+    let language: CatalogLanguage
+    let onShowSelected: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "wallet.bifold")
+                .foregroundStyle(.orange)
+            Text(verbatim: Self.message(label: label, language: language))
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button(action: onShowSelected) {
+                Text(verbatim: LocaleStrings.localized("orders.walletFilter.showSelected", in: language))
+                    .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("orders.walletFilter.showSelected")
+        }
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+        .accessibilityIdentifier("orders.walletFilter.notice")
+    }
+
+    static func message(label: String, language: CatalogLanguage) -> String {
+        LocaleStrings.render("orders.walletFilter.pendingOrder", in: language, args: [label])
     }
 }

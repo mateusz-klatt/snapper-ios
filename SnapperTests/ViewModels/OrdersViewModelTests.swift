@@ -303,7 +303,7 @@ final class OrdersViewModelTests: XCTestCase {
         let result = await viewModel.confirmNewOrder(review: try review(body), presentationID: presentation.id)
         XCTAssertTrue(result)
         XCTAssertEqual(viewModel.orders.count, 1, "Successful submit triggers a reload")
-        XCTAssertNil(viewModel.submitError)
+        XCTAssertNil(viewModel.newOrderError)
         XCTAssertNil(viewModel.newOrderPresentation)
     }
 
@@ -332,7 +332,7 @@ final class OrdersViewModelTests: XCTestCase {
         )
         let result = await viewModel.confirmNewOrder(review: try review(body), presentationID: presentation.id)
         XCTAssertFalse(result)
-        XCTAssertEqual(viewModel.submitError, "Couldn't submit the order. Try again.")
+        XCTAssertEqual(viewModel.newOrderError, "Couldn't submit the order. Try again.")
         XCTAssertEqual(viewModel.newOrderPresentation?.id, presentation.id)
     }
 
@@ -380,52 +380,43 @@ final class OrdersViewModelTests: XCTestCase {
         viewModel.endNewOrderPresentation(id: first.id)
         XCTAssertNil(viewModel.beginNewOrderPresentation(), "No new order may open while A is in flight")
         XCTAssertFalse(viewModel.canBeginNewOrder)
-        viewModel.submitError = currentError
+        viewModel.newOrderError = currentError
         await gate.release()
         let result = await pending.value
         let reloadCount = await reloads.value
         XCTAssertFalse(result)
         XCTAssertNil(viewModel.newOrderPresentation)
-        XCTAssertEqual(viewModel.submitError, currentError)
+        XCTAssertEqual(viewModel.newOrderError, currentError)
         XCTAssertEqual(reloadCount, 0)
         XCTAssertTrue(harness.submitter.canStartCreate, "A settled: the record is gone and the gate is open")
         XCTAssertTrue(viewModel.canBeginNewOrder)
     }
 
-    /// Given A has succeeded but its reload remains suspended, when B opens before
-    /// those fetches finish, then A publishes neither list state nor dismissal into B.
-    func testDismissedSubmissionReloadCannotPublishIntoNewPresentation() async throws {
+    /// Given A was created, when its list reload stalls, then A's sheet is
+    /// already closed (the reload never holds a created order behind a
+    /// spinner) and the list fills once the reload returns.
+    func testCreatedOrderClosesTheSheetBeforeTheReload() async throws {
         let viewModel = makeViewModel()
         let first = try beginNewOrder(on: viewModel)
-        let body = makeOrderBody()
-        let oldOrder = makeOrder(publicId: "old-A")
-        let oldExecution = makeExecution(publicId: "old-A-execution")
+        let created = makeOrder(publicId: "created-A")
         let gate = OrdersSubmissionGate()
         mockAPI.createOrderWireHandler = { _, _ in OrderSubmitterHarness.created }
         mockAPI.fetchOrdersHandler = {
             await gate.markStartedAndWait()
-            return [oldOrder]
+            return [created]
         }
-        mockAPI.fetchExecutionsHandler = { [oldExecution] }
-        let review = try review(body)
+        mockAPI.fetchExecutionsHandler = { [] }
+        let review = try review(makeOrderBody())
         let pending = Task { await viewModel.confirmNewOrder(review: review, presentationID: first.id) }
         await gate.awaitStarted()
-        viewModel.endNewOrderPresentation(id: first.id)
-        let second = try beginNewOrder(on: viewModel)
-        viewModel.orders = [makeOrder(publicId: "current-B")]
-        viewModel.executions = [makeExecution(publicId: "current-B-execution")]
-        viewModel.errorMessage = "Current B load error"
-        viewModel.submitError = "Current B submit error"
-        XCTAssertTrue(viewModel.isLoading, "A's suspended reload is still in flight")
+        XCTAssertNil(viewModel.newOrderPresentation, "The sheet closes as soon as the create settles")
+        XCTAssertTrue(viewModel.isLoading)
+        XCTAssertTrue(harness.submitter.canStartCreate)
         await gate.release()
         let result = await pending.value
-        XCTAssertFalse(result)
-        XCTAssertEqual(viewModel.newOrderPresentation?.id, second.id)
-        XCTAssertEqual(viewModel.orders.map(\.publicId), ["current-B"])
-        XCTAssertEqual(viewModel.executions.map(\.publicId), ["current-B-execution"])
-        XCTAssertEqual(viewModel.errorMessage, "Current B load error")
-        XCTAssertEqual(viewModel.submitError, "Current B submit error")
-        XCTAssertFalse(viewModel.isLoading, "No fetch remains in flight once A's reload settles")
+        XCTAssertTrue(result)
+        XCTAssertEqual(viewModel.orders.map(\.publicId), ["created-A"])
+        XCTAssertFalse(viewModel.isLoading)
     }
 
     /// Given A's callbacks are retained after B replaces it, when A tries to submit
@@ -435,7 +426,7 @@ final class OrdersViewModelTests: XCTestCase {
         let first = try beginNewOrder(on: viewModel)
         viewModel.endNewOrderPresentation(id: first.id)
         let second = try beginNewOrder(on: viewModel)
-        viewModel.submitError = "Current B submit error"
+        viewModel.newOrderError = "Current B submit error"
         let calls = OrdersLiveReloadCallCounter()
         mockAPI.createOrderWireHandler = { _, _ in await calls.increment(); return .response(statusCode: 201, body: Data()) }
         let result = await viewModel.confirmNewOrder(review: try review(makeOrderBody()), presentationID: first.id)
@@ -444,7 +435,7 @@ final class OrdersViewModelTests: XCTestCase {
         XCTAssertFalse(result)
         XCTAssertEqual(callCount, 0)
         XCTAssertEqual(viewModel.newOrderPresentation?.id, second.id)
-        XCTAssertEqual(viewModel.submitError, "Current B submit error")
+        XCTAssertEqual(viewModel.newOrderError, "Current B submit error")
     }
 
     /// Given a selected wallet and venue, when selection changes after opening a sheet,
@@ -454,6 +445,7 @@ final class OrdersViewModelTests: XCTestCase {
         let first = try beginNewOrder(on: viewModel)
         appState.availableWallets = [makeWallet(publicId: "wallet-2", isPaper: true)]
         appState.selectedWalletPublicId = "wallet-2"
+        harness.session = OrderSubmitterHarness.session(wallet: "wallet-2")
         viewModel.orders = [makeOrder(publicId: "other-venue", exchange: "binance")]
         XCTAssertEqual(first.walletPublicId, "wallet-1")
         XCTAssertFalse(first.walletIsPaper)

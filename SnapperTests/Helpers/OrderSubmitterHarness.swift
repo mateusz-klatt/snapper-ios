@@ -161,6 +161,7 @@ enum UserProfileFixture {
     static func make(
         publicId: String,
         username: String,
+        activeWallet: String? = nil,
         permissions: [Permission] = [.readOrders, .createOrders]
     ) throws -> UserProfile {
         let timestamp = Date(timeIntervalSince1970: 1_796_000_000)
@@ -178,7 +179,7 @@ enum UserProfileFixture {
             createdAt: timestamp,
             operatorPublicIds: nil,
             primaryOperatorPublicId: nil,
-            activeWalletPublicId: nil,
+            activeWalletPublicId: activeWallet,
             defaultLanguage: nil,
             effectivePermissions: permissions,
             delegatePublicId: nil

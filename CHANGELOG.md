@@ -14,8 +14,9 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   on the device before sending it. If it can't tell whether the order went
   through, a banner at the top of the app says so, even after a relaunch.
   The banner shows the order and how long ago it was sent, and offers
-  Check Orders, Retry (which reuses the same order key, so the backend
-  never places it twice) and Dismiss. New orders are paused until the
+  Check Orders (which shows the wallet the order was placed in), Retry
+  (which reuses the same order key, so the backend never places it
+  twice) and Dismiss. New orders are paused until the
   banner is resolved. If the backend says the order was already
   submitted, the banner says so and offers no Retry. Signing out with
   such an order shows a warning, and the order appears again when you

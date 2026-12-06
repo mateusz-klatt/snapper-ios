@@ -29,6 +29,7 @@ final class UnresolvedOrderViewTests: XCTestCase {
         UnresolvedOrder(
             kind: kind,
             createdAt: createdAt,
+            wallet: "wallet-1",
             walletLabel: "Main",
             summary: summary,
             canRetry: canRetry,
@@ -104,12 +105,12 @@ final class UnresolvedOrderViewTests: XCTestCase {
                 "This device's storage couldn't save the order safely, so it wasn't sent.",
             ]
         )
-        let bare = UnresolvedOrder(kind: .unreadable, createdAt: nil, walletLabel: nil, summary: nil, canRetry: false, isParked: false, issue: nil)
+        let bare = UnresolvedOrder(kind: .unreadable, createdAt: nil, wallet: nil, walletLabel: nil, summary: nil, canRetry: false, isParked: false, issue: nil)
         XCTAssertEqual(
             Banner.lines(for: bare, language: .en, locale: .us, now: now),
             ["A saved order on this device can't be read. It may have been placed. Check Orders."]
         )
-        let unavailable = UnresolvedOrder(kind: .unavailable, createdAt: nil, walletLabel: nil, summary: nil, canRetry: false, isParked: false, issue: nil)
+        let unavailable = UnresolvedOrder(kind: .unavailable, createdAt: nil, wallet: nil, walletLabel: nil, summary: nil, canRetry: false, isParked: false, issue: nil)
         XCTAssertEqual(
             Banner.lines(for: unavailable, language: .en, locale: .us, now: now),
             ["Saved orders on this device can't be read right now, so new orders are paused."]
@@ -218,6 +219,15 @@ final class UnresolvedOrderViewTests: XCTestCase {
         )
     }
 
+    func testTheWalletScopeNoticeNamesTheWallet() throws {
+        XCTAssertEqual(
+            OrdersWalletScopeNotice.message(label: "Main", language: .en),
+            "Showing wallet Main, where the unresolved order was placed."
+        )
+        try host(OrdersWalletScopeNotice(label: "Main", language: .en) {})
+        XCTAssertNotNil(window)
+    }
+
     func testCheckOrdersNeedsTheOrdersTabAndReadOrders() {
         XCTAssertTrue(MainTabView.canCheckOrders(availableTabs: ["home", "orders"], hasReadOrders: true))
         XCTAssertFalse(MainTabView.canCheckOrders(availableTabs: ["home"], hasReadOrders: true))
@@ -237,6 +247,7 @@ final class UnresolvedOrderViewTests: XCTestCase {
             "orders.pending.age", "orders.pending.action.checkOrders", "orders.pending.action.dismiss",
             "orders.pending.action.clearRecord", "orders.pending.action.checkAgain", "orders.pending.dismiss.title",
             "orders.pending.dismiss.message", "orders.pending.error.clearFailed", "settings.logout.pendingOrderWarning",
+            "orders.walletFilter.pendingOrder", "orders.walletFilter.showSelected",
         ]
         for language in CatalogLanguage.allCases {
             for key in keys {

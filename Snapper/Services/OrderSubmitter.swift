@@ -154,6 +154,9 @@ struct UnresolvedOrder: Equatable, Sendable {
 
     let kind: Kind
     let createdAt: Date?
+    /// The wallet the order was placed in; Check Orders scopes the
+    /// Orders list to it.
+    let wallet: String?
     let walletLabel: String?
     let summary: OrderSummary?
     /// Retry is offered: a verified record in the exact scope it was
@@ -179,6 +182,15 @@ struct UnresolvedOrder: Equatable, Sendable {
 ///   is remembered in ``recoveries`` and keeps the gate closed.
 /// - **Retry** needs ``PendingOrderStore/rearm(_:key:)`` (a durable
 ///   rewrite) before anything is sent again.
+/// - **Re-confirming after a first-attempt refusal** reuses the key
+///   (it is kept while the payload is unchanged). That is safe: the
+///   backend stores ``idempotency_key`` only together with a committed
+///   ExecutionPlan insert (the create in ``order_routes.py``), so a
+///   refused attempt leaves no row and cannot cause a false 409.
+/// - **Dismiss** reports success, and reopens the gate, only once the
+///   slot is durably empty: the unlink AND a successful sync of
+///   ``orders/``. Otherwise the outcome stays remembered and the gate
+///   stays closed.
 /// - **Gate**: a create may start only when the current namespace's slot
 ///   has been read and is empty, nothing is in flight and no recovery is
 ///   pending.
@@ -202,11 +214,15 @@ final class OrderSubmitter {
     /// Bumped when the Orders list should reload (Check Orders, or a
     /// Retry that created the order).
     private(set) var statusCheckRequests = 0
+    /// The wallet Check Orders asked the Orders list to show, with the
+    /// namespace it was asked in.
+    private var statusCheck: (namespace: PendingOrderNamespace, wallet: String)?
 
     @ObservationIgnored private var revisions: [PendingOrderNamespace: Int] = [:]
     @ObservationIgnored private let store: PendingOrderStore
     @ObservationIgnored private let api: APIClientProtocol
     @ObservationIgnored private let session: @MainActor () -> OrderSession?
+    @ObservationIgnored private let read: @Sendable (PendingOrderNamespace) async throws -> PendingOrderSlot
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let logger = AppLogger.make(category: "OrderSubmitter")
 
@@ -214,30 +230,51 @@ final class OrderSubmitter {
         store: PendingOrderStore,
         api: APIClientProtocol,
         session: @escaping @MainActor () -> OrderSession?,
-        now: @escaping @Sendable () -> Date = Date.init
+        now: @escaping @Sendable () -> Date = Date.init,
+        read: (@Sendable (PendingOrderNamespace) async throws -> PendingOrderSlot)? = nil
     ) {
         self.store = store
         self.api = api
         self.session = session
         self.now = now
+        self.read = read ?? { try await store.load($0) }
     }
 
     /// The live session from ``AuthService`` and ``AppState``, or `nil`
     /// while signed out or when the backend URL cannot name a namespace.
+    ///
+    /// The wallet counts only when it is verified: the selected wallet is
+    /// the session's active wallet on the backend
+    /// (``UserProfile/activeWalletPublicId``) AND one of the wallets the
+    /// app has loaded for this session. Otherwise the scope's wallet is
+    /// empty, so nothing can be reviewed and any record stays parked (no
+    /// Retry), for example right after a sign-in while the selection still
+    /// comes from an earlier session.
     static func liveSession(auth: AuthService = .shared, appState: AppState = .shared) -> OrderSession? {
         guard auth.isAuthenticated, let user = auth.currentUser else { return nil }
         let pin = auth.sessionPin()
         guard let namespace = PendingOrderNamespace(baseURL: pin.baseURL, identity: user.publicId) else { return nil }
-        let wallet = appState.selectedWalletPublicId
+        let wallet = verifiedWallet(
+            selected: appState.selectedWalletPublicId,
+            active: user.activeWalletPublicId,
+            available: appState.availableWallets
+        )
         let scope = PendingOrderRecord.Scope(
             username: user.username,
             delegate: user.delegatePublicId,
             desk: user.primaryOperatorPublicId,
-            wallet: wallet ?? "",
-            walletLabel: appState.availableWallets.first { $0.publicId == wallet }?.label,
+            wallet: wallet?.publicId ?? "",
+            walletLabel: wallet?.label,
             permissions: (user.effectivePermissions ?? []).map(\.rawValue).sorted()
         )
         return OrderSession(pin: pin, namespace: namespace, scope: scope)
+    }
+
+    /// The selected wallet when it is also the backend session's active
+    /// wallet and a loaded wallet, else `nil`.
+    static func verifiedWallet(selected: String?, active: String?, available: [WalletInfo]) -> WalletInfo? {
+        guard let selected, selected == active else { return nil }
+        return available.first { $0.publicId == selected }
     }
 
     /// The current session, read now.
@@ -275,9 +312,27 @@ final class OrderSubmitter {
         await load(namespace)
     }
 
-    /// Ask the Orders list to reload.
-    func requestStatusCheck() {
+    /// Ask the Orders list to reload, scoped to ``wallet`` (the
+    /// unresolved order's wallet) when given, so an order placed in a
+    /// wallet other than the selected one is never hidden by the list's
+    /// wallet filter.
+    func requestStatusCheck(wallet: String? = nil) {
+        if let wallet, !wallet.isEmpty, let namespace = currentSession()?.namespace {
+            statusCheck = (namespace, wallet)
+        }
         statusCheckRequests += 1
+    }
+
+    /// The wallet the Orders list must show instead of the selected one,
+    /// or `nil`. Only for the session it was asked in.
+    var statusCheckWallet: String? {
+        guard let statusCheck, statusCheck.namespace == currentSession()?.namespace else { return nil }
+        return statusCheck.wallet
+    }
+
+    /// Go back to the selected wallet in the Orders list.
+    func clearStatusCheckWallet() {
+        statusCheck = nil
     }
 
     /// Confirm ``review``: write ahead, send, settle. Returns
@@ -358,7 +413,7 @@ final class OrderSubmitter {
         }
         let result = await dispatch(token, record: record)
         if result == .created {
-            requestStatusCheck()
+            requestStatusCheck(wallet: record.wallet)
         }
         return result
     }
@@ -420,6 +475,8 @@ final class OrderSubmitter {
         if !stored {
             logger.error("Pending order settle could not be stored")
             recoveries[namespace] = PendingRecovery(key: key, outcome: remembered)
+        } else if recoveries[namespace]?.key == key {
+            recoveries[namespace] = nil
         }
         await load(namespace)
     }
@@ -449,6 +506,7 @@ final class OrderSubmitter {
         slot: PendingSlotState,
         recovery: PendingRecovery?
     ) async -> Bool {
+        var durable = false
         do {
             switch slot {
             case .unreadable:
@@ -458,19 +516,45 @@ final class OrderSubmitter {
             default:
                 break
             }
+            durable = try await store.confirmEmpty(namespace)
         } catch {
             logger.error("Pending order dismiss failed: \(String(describing: error), privacy: .public)")
         }
         await load(namespace)
-        let cleared = slots[namespace] == .empty
-        if cleared, recoveries[namespace] == recovery {
-            recoveries[namespace] = nil
-        }
-        if !cleared || recoveries[namespace] != nil {
+        guard durable else {
+            if slots[namespace] == .empty, recoveries[namespace] == nil {
+                recoveries[namespace] = Self.unconfirmedClear(slot: slot, recovery: recovery)
+            }
             issues[namespace] = .clearFailed
             return false
         }
+        if recoveries[namespace] == recovery {
+            recoveries[namespace] = nil
+        }
+        if recoveries[namespace] != nil {
+            issues[namespace] = .clearFailed
+            return false
+        }
+        if statusCheck?.namespace == namespace {
+            statusCheck = nil
+        }
         return true
+    }
+
+    /// What to keep remembering when a dismissed slot reads empty but its
+    /// emptiness is not durable yet: the gate stays closed and the banner
+    /// offers Dismiss again, which retries the directory sync.
+    private static func unconfirmedClear(slot: PendingSlotState, recovery: PendingRecovery?) -> PendingRecovery {
+        if let recovery {
+            return recovery
+        }
+        guard case .record(let record) = slot else {
+            return PendingRecovery(key: "", outcome: .unknown)
+        }
+        return PendingRecovery(
+            key: record.idempotencyKey,
+            outcome: record.alreadySubmitted ? .alreadySubmitted : .unknown
+        )
     }
 
     /// What the banner shows for the current namespace, or `nil` when
@@ -507,6 +591,7 @@ final class OrderSubmitter {
             return UnresolvedOrder(
                 kind: kind,
                 createdAt: record.createdAt,
+                wallet: record.wallet,
                 walletLabel: record.walletLabel,
                 summary: OrderSummary.decode(record.wire),
                 canRetry: retryable && inScope,
@@ -533,6 +618,7 @@ final class OrderSubmitter {
         UnresolvedOrder(
             kind: kind,
             createdAt: record?.createdAt,
+            wallet: record?.wallet,
             walletLabel: record?.walletLabel,
             summary: record.flatMap { OrderSummary.decode($0.wire) },
             canRetry: false,
@@ -582,13 +668,18 @@ final class OrderSubmitter {
         slots[namespace] = state
     }
 
-    /// Read ``namespace`` from disk and publish it, unless something was
-    /// published for it while the read ran (that state is newer).
+    /// Read ``namespace`` from disk and publish it, unless a newer load
+    /// started or something was published for it while the read ran.
+    /// Each load takes its own revision when it starts, so of two
+    /// overlapping loads only the one started last can publish; an older
+    /// read (for example one that failed before the device was unlocked,
+    /// or one that ran ahead of a settle) can never overwrite it.
     private func load(_ namespace: PendingOrderNamespace) async {
+        revisions[namespace, default: 0] += 1
         let revision = revisions[namespace, default: 0]
         let state: PendingSlotState
         do {
-            state = PendingSlotState(try await store.load(namespace))
+            state = PendingSlotState(try await read(namespace))
         } catch {
             state = .unavailable
         }

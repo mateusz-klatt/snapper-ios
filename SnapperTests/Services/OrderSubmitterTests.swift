@@ -43,6 +43,13 @@ final class OrderSubmitterTests: XCTestCase {
         var all: [(retry: Bool, wire: Data, key: String, pin: SessionPin)] { lock.withLock { stored } }
     }
 
+    /// Numbers the reads a test's loader performs.
+    private final class LoadCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func next() -> Int { lock.withLock { count += 1; return count } }
+    }
+
     private func respond(_ attempt: CreateAttempt) -> Sends {
         let sends = Sends()
         harness.api.createOrderWireHandler = { create, pin in
@@ -370,16 +377,178 @@ final class OrderSubmitterTests: XCTestCase {
         XCTAssertFalse(submitter.canStartCreate)
     }
 
-    /// A delete whose directory sync fails after the unlink still leaves
-    /// the slot empty, and the banner goes away.
-    func testADismissWhoseSyncFailsAfterTheUnlinkStillClears() async throws {
+    /// A delete whose directory sync fails after the unlink is not a
+    /// durable clear: the gate stays closed and the banner says so until a
+    /// later Dismiss syncs ``orders/``.
+    func testADismissWhoseDirectorySyncFailsDoesNotClear() async throws {
         try await sendUnknown()
         harness.syncer.failing = true
 
         let cleared = await submitter.acknowledge()
 
-        XCTAssertTrue(cleared)
+        XCTAssertFalse(cleared)
+        XCTAssertEqual(submitter.slots[namespace], .empty, "The unlink itself went through")
+        XCTAssertEqual(submitter.recoveries[namespace], PendingRecovery(key: "key-1", outcome: .unknown))
+        XCTAssertEqual(submitter.unresolved?.issue, .clearFailed)
+        XCTAssertFalse(submitter.canStartCreate, "Not durable: no new order yet")
+
+        harness.syncer.failing = false
+        let retried = await submitter.acknowledge()
+        XCTAssertTrue(retried, "Dismiss again syncs orders/ for the already-empty slot")
         XCTAssertNil(submitter.unresolved)
+        XCTAssertTrue(submitter.canStartCreate)
+    }
+
+    /// "Clear local record" on a slot that already reads empty (a settle
+    /// whose unlink went through but whose sync failed) re-syncs
+    /// ``orders/`` before it clears anything.
+    func testClearingAnAlreadyEmptySlotNeedsADurableDirectorySync() async throws {
+        await submitter.activate()
+        let syncer = harness.syncer
+        let store = harness.store
+        let namespace = namespace
+        harness.api.createOrderWireHandler = { _, _ in
+            syncer.failing = true
+            return .response(statusCode: 422, body: Data())
+        }
+        _ = await submitter.send(try harness.review())
+        let unlinked = try await store.load(namespace)
+        XCTAssertEqual(unlinked, .empty)
+        XCTAssertEqual(submitter.recoveries[namespace], PendingRecovery(key: "key-1", outcome: .rejected))
+
+        let stillFailing = await submitter.acknowledge()
+        XCTAssertFalse(stillFailing)
+        XCTAssertEqual(submitter.unresolved?.kind, .stuck(created: false))
+        XCTAssertFalse(submitter.canStartCreate)
+
+        syncer.failing = false
+        let cleared = await submitter.acknowledge()
+        XCTAssertTrue(cleared)
+        XCTAssertTrue(submitter.canStartCreate)
+    }
+
+    func testConfirmEmptyRefusesAnOccupiedSlotAndAcceptsAMissingDirectory() async throws {
+        let fresh = try await harness.store.confirmEmpty(namespace)
+        XCTAssertTrue(fresh, "No orders/ directory yet: nothing to sync")
+        _ = try await harness.store.reserveIfEmpty(PendingOrderFixture.record())
+        let occupied = try await harness.store.confirmEmpty(namespace)
+        XCTAssertFalse(occupied)
+    }
+
+    /// A Retry that settles durably clears the outcome remembered for its
+    /// key, so the gate reopens right after the created retry.
+    func testADurableRetrySettleClearsTheMatchingRecovery() async throws {
+        await submitter.activate()
+        let syncer = harness.syncer
+        harness.api.createOrderWireHandler = { _, _ in
+            syncer.failing = true
+            return .response(statusCode: 503, body: Data())
+        }
+        let first = await submitter.send(try harness.review())
+        XCTAssertEqual(first, .unknown)
+        XCTAssertEqual(submitter.recoveries[namespace], PendingRecovery(key: "key-1", outcome: .unknown))
+        XCTAssertEqual(submitter.unresolved?.canRetry, true)
+
+        syncer.failing = false
+        _ = respond(OrderSubmitterHarness.created)
+        let retried = await submitter.retry()
+
+        XCTAssertEqual(retried, .created)
+        XCTAssertNil(submitter.recoveries[namespace])
+        XCTAssertNil(submitter.unresolved)
+        XCTAssertTrue(submitter.canStartCreate)
+    }
+
+    /// Of two overlapping loads only the one started last publishes: an
+    /// older read (here one that failed before first unlock) that returns
+    /// late cannot overwrite the newer result.
+    func testAnOlderOverlappingLoadCannotOverwriteANewerOne() async throws {
+        let gate = SendGate()
+        let calls = LoadCounter()
+        let record = PendingOrderFixture.record()
+        let loader = OrderSubmitter(
+            store: harness.store,
+            api: harness.api,
+            session: { OrderSubmitterHarness.session() },
+            read: { _ in
+                if calls.next() == 1 {
+                    await gate.markStartedAndWait()
+                    throw PendingOrderStoreError.readFailed("locked")
+                }
+                return .record(record)
+            }
+        )
+        let older = Task { await loader.activate() }
+        await gate.awaitStarted()
+        await loader.activate()
+        XCTAssertEqual(loader.slots[namespace], .record(record))
+
+        await gate.release()
+        await older.value
+
+        XCTAssertEqual(loader.slots[namespace], .record(record), "The stale locked read was dropped")
+        XCTAssertEqual(loader.unresolved?.kind, .unknown)
+    }
+
+    func testTheSessionWalletCountsOnlyWhenActiveSelectedAndLoaded() throws {
+        let main = WalletInfoFixture.make(publicId: "wallet-1", label: "Main")
+        XCTAssertEqual(OrderSubmitter.verifiedWallet(selected: "wallet-1", active: "wallet-1", available: [main])?.publicId, "wallet-1")
+        XCTAssertNil(OrderSubmitter.verifiedWallet(selected: "wallet-1", active: "wallet-2", available: [main]))
+        XCTAssertNil(OrderSubmitter.verifiedWallet(selected: "wallet-1", active: nil, available: [main]))
+        XCTAssertNil(OrderSubmitter.verifiedWallet(selected: "wallet-1", active: "wallet-1", available: []))
+        XCTAssertNil(OrderSubmitter.verifiedWallet(selected: nil, active: nil, available: [main]))
+    }
+
+    /// After a sign-out and sign-in, the selection restored from
+    /// UserDefaults is not yet the backend's active wallet and no wallets
+    /// are loaded: the unresolved order stays parked, with no Retry.
+    func testAStaleWalletAfterReLoginKeepsTheRecordParked() async throws {
+        _ = try await harness.store.reserveIfEmpty(PendingOrderFixture.record())
+        let auth = AuthService(session: .shared)
+        let suite = "OrderSubmitterTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let appState = AppState(userDefaults: defaults)
+        appState.selectedWalletPublicId = "wallet-1"
+        auth.currentUser = try UserProfileFixture.make(publicId: PendingOrderFixture.identity, username: "alice")
+        auth.isAuthenticated = true
+        let live = OrderSubmitter.liveSession(auth: auth, appState: appState)
+        XCTAssertEqual(live?.scope.wallet, "", "An unverified wallet is no wallet")
+        let restored = OrderSubmitter(
+            store: harness.store,
+            api: harness.api,
+            session: {
+                live.map { OrderSession(pin: $0.pin, namespace: PendingOrderFixture.namespace, scope: PendingOrderRecord.Scope(
+                    username: "alice", delegate: nil, desk: "desk-1", wallet: $0.scope.wallet,
+                    walletLabel: nil, permissions: ["read:orders", "create:orders"]
+                )) }
+            }
+        )
+
+        await restored.activate()
+
+        let banner = try XCTUnwrap(restored.unresolved)
+        XCTAssertFalse(banner.canRetry)
+        XCTAssertTrue(banner.isParked)
+        let retried = await restored.retry()
+        XCTAssertEqual(retried, .blocked)
+    }
+
+    func testCheckOrdersScopesToTheRecordWalletForThisSessionOnly() async throws {
+        try await sendUnknown()
+        submitter.requestStatusCheck(wallet: submitter.unresolved?.wallet)
+        XCTAssertEqual(submitter.statusCheckWallet, "wallet-1")
+        let bob = try XCTUnwrap(PendingOrderNamespace(baseURL: PendingOrderFixture.backendURL, identity: "user-0002"))
+        harness.session = OrderSubmitterHarness.session(namespace: bob)
+        XCTAssertNil(submitter.statusCheckWallet, "Another session never inherits the scope")
+        harness.session = OrderSubmitterHarness.session()
+        XCTAssertEqual(submitter.statusCheckWallet, "wallet-1")
+        submitter.clearStatusCheckWallet()
+        XCTAssertNil(submitter.statusCheckWallet)
+        submitter.requestStatusCheck(wallet: "wallet-1")
+        let dismissed = await submitter.acknowledge()
+        XCTAssertTrue(dismissed)
+        XCTAssertNil(submitter.statusCheckWallet, "A durable dismiss ends the scope")
     }
 
     func testARefusedSettleIsRememberedUntilTheLocalRecordIsCleared() async throws {
@@ -529,7 +698,7 @@ final class OrderSubmitterTests: XCTestCase {
         let appState = AppState(userDefaults: defaults)
         XCTAssertNil(OrderSubmitter.liveSession(auth: auth, appState: appState), "Signed out: no session")
 
-        auth.currentUser = try UserProfileFixture.make(publicId: "user-0001", username: "alice")
+        auth.currentUser = try UserProfileFixture.make(publicId: "user-0001", username: "alice", activeWallet: "wallet-1")
         auth.isAuthenticated = true
         appState.availableWallets = [WalletInfoFixture.make(publicId: "wallet-1", label: "Main")]
         appState.selectedWalletPublicId = "wallet-1"
