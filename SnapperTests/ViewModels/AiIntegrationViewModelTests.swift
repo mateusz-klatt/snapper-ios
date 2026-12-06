@@ -42,7 +42,8 @@ final class AiIntegrationViewModelTests: XCTestCase {
                 maxOpenOrders: 5,
                 maxDailyNotionalUsd: 10_000,
                 maxCancelsPerMinute: nil
-            )
+            ),
+            tokenExpiresAt: nil
         )
     }
 

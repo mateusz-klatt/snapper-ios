@@ -7,7 +7,14 @@ final class OrdersViewTests: XCTestCase {
 
     private static let baseTimestamp = Date(timeIntervalSince1970: 1_700_000_000)
 
-    private func makePresentationViewModel() throws -> OrdersViewModel {
+    private var harness: OrderSubmitterHarness?
+
+    override func tearDown() async throws {
+        harness = nil
+        try await super.tearDown()
+    }
+
+    private func makePresentationViewModel() async throws -> OrdersViewModel {
         let suiteName = "OrdersViewBindingTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -26,7 +33,10 @@ final class OrdersViewTests: XCTestCase {
             ),
         ]
         state.selectedWalletPublicId = "wallet-binding"
-        return OrdersViewModel(api: MockAPIClient(), appState: state)
+        let harness = OrderSubmitterHarness(session: OrderSubmitterHarness.session(wallet: "wallet-binding"))
+        self.harness = harness
+        await harness.submitter.activate()
+        return OrdersViewModel(api: MockAPIClient(), appState: state, submitter: harness.submitter)
     }
 
     /// Given the View has not constructed its model, when SwiftUI reads or clears
@@ -40,8 +50,8 @@ final class OrdersViewTests: XCTestCase {
 
     /// Given the actual binding captured active A, when SwiftUI dismisses through
     /// its nil setter, then only A ends and unrelated submit error state survives.
-    func testCurrentNewOrderBindingDismissesItsCapturedPresentation() throws {
-        let model = try makePresentationViewModel()
+    func testCurrentNewOrderBindingDismissesItsCapturedPresentation() async throws {
+        let model = try await makePresentationViewModel()
         let presentation = try XCTUnwrap(model.beginNewOrderPresentation())
         let binding = OrdersView.newOrderPresentationBinding(for: model)
         model.submitError = "Current submission error"
@@ -56,8 +66,8 @@ final class OrdersViewTests: XCTestCase {
 
     /// Given A's real binding remains retained after B opens, when A's delayed
     /// nil callback executes, then B and its exact error remain untouched.
-    func testRetainedNewOrderBindingCannotDismissReplacementPresentation() throws {
-        let model = try makePresentationViewModel()
+    func testRetainedNewOrderBindingCannotDismissReplacementPresentation() async throws {
+        let model = try await makePresentationViewModel()
         let first = try XCTUnwrap(model.beginNewOrderPresentation())
         let retained = OrdersView.newOrderPresentationBinding(for: model)
         model.endNewOrderPresentation(id: first.id)
@@ -75,8 +85,8 @@ final class OrdersViewTests: XCTestCase {
 
     /// Given the binding captured no active lifetime, when a sheet opens later
     /// and the earlier binding clears, then it cannot borrow that newer lifetime.
-    func testInitiallyEmptyNewOrderBindingCannotDismissLaterPresentation() throws {
-        let model = try makePresentationViewModel()
+    func testInitiallyEmptyNewOrderBindingCannotDismissLaterPresentation() async throws {
+        let model = try await makePresentationViewModel()
         let binding = OrdersView.newOrderPresentationBinding(for: model)
         XCTAssertNil(binding.wrappedValue)
         let presentation = try XCTUnwrap(model.beginNewOrderPresentation())
@@ -89,8 +99,8 @@ final class OrdersViewTests: XCTestCase {
 
     /// Given an empty or active actual model, when SwiftUI writes a nonnil item,
     /// then the adapter cannot create or replace the model-owned presentation.
-    func testNewOrderBindingCannotFabricateOrReplacePresentation() throws {
-        let model = try makePresentationViewModel()
+    func testNewOrderBindingCannotFabricateOrReplacePresentation() async throws {
+        let model = try await makePresentationViewModel()
         let offered = OrdersViewModel.NewOrderPresentation(
             id: UUID(),
             exchanges: ["paper"],
