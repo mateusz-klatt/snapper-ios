@@ -81,7 +81,8 @@ final class OrdersViewModelTests: XCTestCase {
             pairedGroupId: nil,
             pairedGroupSize: nil,
             pairedGroupIndex: nil,
-            pairedGroupPolicy: nil
+            pairedGroupPolicy: nil,
+            idempotencyKey: nil
         )
     }
 
