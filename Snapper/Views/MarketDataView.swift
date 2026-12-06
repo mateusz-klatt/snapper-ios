@@ -81,7 +81,7 @@ struct MarketDataView: View {
 
                 MarketStatusRow(
                     isDelayed: vm.metrics.isDelayed,
-                    isReady: vm.isReady,
+                    streamInputs: vm.streamInputs(),
                     isLoading: vm.isLoading,
                     loadError: vm.loadError
                 )

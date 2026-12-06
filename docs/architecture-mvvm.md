@@ -140,6 +140,60 @@ Tests must verify the key is stable across unchanged retries, material
 new-order corrections rotate it, and new presentations receive a fresh key.
 The presentation UUID is independent of this backend idempotency key.
 
+### New orders survive a relaunch
+
+A new order's key also outlives the sheet and the process. The flow is
+owned by `OrderSubmitter`, a process-wide `@MainActor` state machine over
+`PendingOrderStore`:
+
+- **Review, then Confirm.** Review freezes the body, mints the envelope
+  and encodes the wire bytes once, and captures the session (backend,
+  user, desk, delegate, wallet and permissions). The wallet counts only
+  when the selection is the backend session's active wallet and one of
+  the loaded wallets; otherwise nothing can be reviewed and a record
+  stays parked. The shell loads the wallets and scopes the backend
+  session as soon as a session is established, whatever tab opens
+  first. Confirm sits at the
+  bottom of the form, away from the toolbar's Review button. It arms
+  600 ms after the review appears and carries the review's token, and the
+  first Confirm spends that token.
+- **Write-ahead.** Confirm claims the namespace and persists the record
+  (`reserveIfEmpty`, a durable write). It then re-reads the session and
+  sends the stored bytes. `AuthService.createContext` builds the request
+  (and the 401 replay) only while the signed-in user still holds the
+  record's scope: the same active wallet, desk, delegate and
+  permissions. A refresh that changed any of them sends nothing. If the write fails, nothing is sent, and a
+  failed full sync is reported as a storage error. A Retry first
+  rewrites the record durably (`rearm`). The work runs in a task the
+  submitter owns, so dismissing the sheet never cancels it.
+- **Settle** always runs, using the namespace and key the send token
+  captured. A created order or a first-attempt refusal deletes the
+  record. An unknown outcome or a 409 rewrites it. A first attempt that
+  sent nothing because the session changed stays parked under its own
+  namespace. A settle that can't be stored is remembered in memory, and
+  only "Clear local record" is offered for it.
+- **Recovery and the gate.** `MainTabView` reads the slot of the
+  signed-in backend and user whenever either changes. An unresolved
+  order shows `UnresolvedOrderBanner` above every tab, whatever the
+  Orders permissions. The banner offers Check Orders, Retry (only in the
+  exact scope the order was reviewed in) and Dismiss (after a warning
+  that the order may have been placed). Check Orders scopes the Orders
+  list to the order's own wallet, with a notice and a button back to the
+  selected wallet. The scope ends when that order is created or refused,
+  on a durable Dismiss or a wallet pick, and is ignored while nothing is
+  unresolved. Dismiss clears only once the slot is durably empty
+  (the unlink and a synced `orders/` directory); otherwise the gate
+  stays closed and the banner says the record could not be cleared.
+  A created order closes its sheet at once, before the list reloads.
+  While a record, an unreadable
+  slot, a remembered outcome or a send exists, the `+` button and Review
+  are refused. While a send runs, the shell takes no taps. Logout warns
+  but is never blocked; the record reappears on the next sign-in to the
+  same backend and account.
+- **UI after an await.** Callers publish a result only while the sheet's
+  presentation and the session's namespace are still the ones the order
+  was reviewed in.
+
 ## Backend URL override (v0.4.0)
 
 `BackendURLStore` is the single source of truth for the active

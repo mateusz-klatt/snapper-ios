@@ -26,7 +26,7 @@ final class OrdersViewModel {
 
     var orders: [OrderStatus] = []
     var executions: [ExecutionRecord] = []
-    /// Number of ``reload(presentationID:)`` fetches still running.
+    /// Number of ``load()`` fetches still running.
     /// Pull-to-refresh, debounced WebSocket reloads, cancel and
     /// post-submit refreshes can overlap; counting them keeps
     /// ``isLoading`` true until the last one finishes.
@@ -40,7 +40,12 @@ final class OrdersViewModel {
         return inFlightReloads > 0
     }
     var errorMessage: String?
+    /// Cancel errors, shown by the Orders alert.
     var submitError: String?
+    /// The new-order sheet's own error, shown inline in the sheet only.
+    /// Cleared whenever a sheet opens or closes, so it never reaches the
+    /// Orders alert and never shows up stale after a dismissal.
+    var newOrderError: String?
     private(set) var newOrderPresentation: NewOrderPresentation?
 
     @ObservationIgnored private var observationTasks: [Task<Void, Never>] = []
@@ -55,15 +60,18 @@ final class OrdersViewModel {
 
     private let api: APIClientProtocol
     private let appState: AppState
+    private let submitter: OrderSubmitter
 
     private let logger = AppLogger.make(category: "OrdersViewModel")
 
     init(
         api: APIClientProtocol = APIClient.shared,
-        appState: AppState = .shared
+        appState: AppState = .shared,
+        submitter: OrderSubmitter = .shared
     ) {
         self.api = api
         self.appState = appState
+        self.submitter = submitter
     }
 
     /// Begin observing live ``WSState`` frames for debounced REST
@@ -112,24 +120,44 @@ final class OrdersViewModel {
             await self.load()
         }
     }
+    /// The wallet the lists are scoped to: the unresolved order's wallet
+    /// while Check Orders asked for it, else the selected wallet.
+    var walletFilter: String? {
+        submitter.statusCheckWallet ?? appState.selectedWalletPublicId
+    }
+
+    /// The label of the wallet Check Orders scoped the lists to, or `nil`
+    /// when the lists show the selected wallet.
+    var statusCheckWalletLabel: String? {
+        guard let wallet = submitter.statusCheckWallet, wallet != appState.selectedWalletPublicId else { return nil }
+        return submitter.unresolved.flatMap { $0.wallet == wallet ? $0.walletLabel : nil }
+            ?? appState.availableWallets.first { $0.publicId == wallet }?.label
+            ?? wallet
+    }
+
+    /// Go back to the selected wallet.
+    func showSelectedWallet() {
+        submitter.clearStatusCheckWallet()
+    }
+
     var filteredOpen: [OrderStatus] {
         return Self.filterOpen(
             orders: orders,
-            selectedWalletPublicId: appState.selectedWalletPublicId
+            selectedWalletPublicId: walletFilter
         )
     }
 
     var filteredRecent: [OrderStatus] {
         return Self.filterRecent(
             orders: orders,
-            selectedWalletPublicId: appState.selectedWalletPublicId
+            selectedWalletPublicId: walletFilter
         )
     }
 
     var filteredFills: [ExecutionRecord] {
         return Self.filterFills(
             executions: executions,
-            selectedWalletPublicId: appState.selectedWalletPublicId
+            selectedWalletPublicId: walletFilter
         )
     }
 
@@ -173,10 +201,18 @@ final class OrdersViewModel {
         return appState.availableWallets.first { $0.publicId == id }
     }
 
-    /// Freeze the selected wallet and a fresh lifetime before the sheet can submit.
+    /// Whether the `+` button may open a new order: a resolved wallet
+    /// and an open create gate (no unresolved order in this session).
+    var canBeginNewOrder: Bool {
+        guard let wallet = resolvedWallet else { return false }
+        return submitter.canStartCreate && submitter.currentSession()?.scope.wallet == wallet.publicId
+    }
+
+    /// Freeze the selected wallet and a fresh lifetime before the sheet
+    /// can submit. Refused while the create gate is closed.
     @discardableResult
     func beginNewOrderPresentation() -> NewOrderPresentation? {
-        guard let wallet = resolvedWallet else { return nil }
+        guard canBeginNewOrder, let wallet = resolvedWallet else { return nil }
         let presentation = NewOrderPresentation(
             id: UUID(),
             exchanges: derivedExchanges,
@@ -184,7 +220,7 @@ final class OrdersViewModel {
             walletIsPaper: wallet.isPaper
         )
         newOrderPresentation = presentation
-        submitError = nil
+        newOrderError = nil
         return presentation
     }
 
@@ -192,18 +228,15 @@ final class OrdersViewModel {
     func endNewOrderPresentation(id: UUID) {
         guard newOrderPresentation?.id == id else { return }
         newOrderPresentation = nil
+        newOrderError = nil
     }
 
-    func load() async {
-        _ = await reload(presentationID: nil)
-    }
-
-    /// Fetch first, then publish only while the submitting presentation still owns the result.
+    /// Fetch the orders and executions, then publish them.
     ///
     /// The one fetch path for every caller (initial load, pull-to-refresh,
     /// WebSocket reload, cancel and post-submit refresh), so each one
     /// counts toward ``isLoading`` for exactly as long as it runs.
-    private func reload(presentationID: UUID?) async -> Bool {
+    func load() async {
         inFlightReloads += 1
         defer { inFlightReloads -= 1 }
         async let ordersResult = api.fetchOrders()
@@ -222,35 +255,66 @@ final class OrdersViewModel {
         } catch {
             encounteredError = encounteredError ?? error.localizedDescription
         }
-        guard presentationID == nil || newOrderPresentation?.id == presentationID else { return false }
         if let loadedOrders { orders = loadedOrders }
         if let loadedExecutions { executions = loadedExecutions }
         if let encounteredError {
             logger.error("Failed to refresh orders: \(encounteredError, privacy: .public)")
         }
         errorMessage = encounteredError
-        return true
     }
 
-    /// Only the original active sheet may publish completion or dismiss itself.
+    /// Confirm ``review`` through the ``OrderSubmitter`` (write-ahead,
+    /// send, settle). The submitter finishes and settles the attempt
+    /// whatever happens here; this method only publishes the result, and
+    /// only while the original sheet is still presented AND the session
+    /// is still the one the order was reviewed in.
+    ///
+    /// Created ends the sheet at once, then reloads the list (a slow
+    /// reload never holds a created order's sheet on a spinner). Unknown,
+    /// already submitted and not sent (parked) end it too: the shell
+    /// banner takes over, as it does for a refusal whose record could not
+    /// be cleared. A refusal, a failed save or a closed gate keep the
+    /// sheet open with an inline error.
     @discardableResult
-    func submitNewOrder(body: CreateOrderBody, presentationID: UUID) async -> Bool {
+    func confirmNewOrder(review: OrderReview, presentationID: UUID) async -> Bool {
         guard newOrderPresentation?.id == presentationID else { return false }
-        submitError = nil
-        do {
-            let command = NewOrderSheetViewModel.makeCommand(body: body)
-            _ = try await api.createOrder(command: command)
-            guard newOrderPresentation?.id == presentationID else { return false }
-            guard await reload(presentationID: presentationID) else { return false }
-            guard newOrderPresentation?.id == presentationID else { return false }
+        newOrderError = nil
+        let result = await submitter.send(review)
+        guard newOrderPresentation?.id == presentationID,
+              submitter.isCurrent(review.session.namespace) else { return false }
+        let language = appState.locale.catalogLanguage
+        switch result {
+        case .created:
+            endNewOrderPresentation(id: presentationID)
+            await load()
+            return true
+        case .alreadySubmitted, .unknown, .notSent:
             endNewOrderPresentation(id: presentationID)
             return true
-        } catch {
-            guard newOrderPresentation?.id == presentationID else { return false }
-            logger.error("Failed to submit new order: \(error.localizedDescription, privacy: .public)")
-            submitError = LocaleStrings.localized("trading.order.error.submitFailed", in: appState.locale.catalogLanguage)
-            return false
+        case .rejected(let statusCode, let message):
+            logger.error("New order rejected with status \(statusCode, privacy: .public)")
+            guard submitter.canStartCreate else {
+                endNewOrderPresentation(id: presentationID)
+                return true
+            }
+            newOrderError = Self.rejectionMessage(message, language: language)
+        case .saveFailed(let storageUnsupported):
+            newOrderError = LocaleStrings.localized(
+                storageUnsupported ? "trading.order.error.storageUnsupported" : "trading.order.error.saveFailed",
+                in: language
+            )
+        case .blocked:
+            newOrderError = LocaleStrings.localized("trading.order.error.blocked", in: language)
         }
+        return false
+    }
+
+    /// The generic refusal copy, followed by the backend's own message
+    /// when it sent one.
+    static func rejectionMessage(_ message: String?, language: CatalogLanguage) -> String {
+        let generic = LocaleStrings.localized("trading.order.error.submitFailed", in: language)
+        guard let message, !message.isEmpty else { return generic }
+        return "\(generic)\n\(message)"
     }
 
     func submitCancel(order: OrderStatus) async {
