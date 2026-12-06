@@ -48,6 +48,11 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   submitted, the banner says so and offers no Retry. Signing out with
   such an order shows a warning, and the order appears again when you
   sign back in to the same account.
+- When the server refuses the market data for the selected instrument, the
+  Market dot now shows grey "Offline" instead of orange "Reconnecting". It
+  stays "Offline" while the app retries the connection, until the server
+  accepts the market data again or you pick another instrument. A dropped
+  connection still shows "Reconnecting". This matches Android (#281).
 - An AI delegate without the `read:ai_reviews` permission no longer sees an
   error on AI Reviews. The screen no longer loads the decision history for
   them and shows only the Pending inbox, without the Pending/Decisions picker.
