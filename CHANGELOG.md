@@ -58,6 +58,16 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   them and shows only the Pending inbox, without the Pending/Decisions picker.
   Users with `read:ai_reviews` still see the decision history. This matches
   Android (#283).
+- A token refresh that fails because the device is offline, the request
+  times out, the backend is throttling or returns a server error no longer
+  signs the user out. The live connection reconnects with backoff and REST
+  calls fail with a network error instead. Only a session the backend
+  actually rejects ends the session (#271).
+- A live connection whose handshake missed the server's deadline reconnects
+  instead of signing the user out, and a token that arrives late is used for
+  the next handshake so the reconnect cannot time out the same way (#271).
+- The first live connection after a cold-start restore reuses the token the
+  restore just received instead of rotating the session again (#271).
 
 ## [4.0.2] — 2026-12-05
 

@@ -151,8 +151,10 @@ final class APIClient: Sendable, APIClientProtocol {
         /// 401 retry path: refresh ws_token exactly once, then replay.
         /// Second 401 → force logout so the UI routes to LoginView via
         /// SnapperApp's isAuthenticated observer. A refresh refused by
-        /// ``SameOriginRedirectPolicy``, or superseded by a session change,
-        /// fails the call and keeps the session.
+        /// ``SameOriginRedirectPolicy``, superseded by a session change, or
+        /// failed transiently (offline, timeout, throttling, server error)
+        /// fails the call and keeps the session. Only a refresh the backend
+        /// rejected logs out.
         ///
         /// Recovery acts only for the session pinned before the request
         /// was built: the refresh is pinned to it, the replay carries it
@@ -178,7 +180,9 @@ final class APIClient: Sendable, APIClientProtocol {
                 throw RedirectRefused()
             case .superseded:
                 throw CancellationError()
-            case .failed:
+            case .unavailable:
+                throw URLError(.networkConnectionLost)
+            case .rejected:
                 try Task.checkCancellation()
                 await authService.logoutIfCurrent(context.pin)
                 throw APIError.httpError(401)

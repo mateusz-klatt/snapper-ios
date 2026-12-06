@@ -44,6 +44,10 @@ class AuthService: ObservableObject {
     /// late restore response cannot overwrite a newer login or revive a
     /// session the user has just signed out of.
     private var sessionEpoch: UInt64 = 0
+    /// The ws_token a cold-start restore minted, handed once to the first
+    /// WebSocket handshake of that same session, so the launch does not
+    /// rotate the refresh cookie a second time right away.
+    private var handshakeToken: (token: String, expiresAt: Date, pin: SessionPin)?
 
     private let appStateProvider: @Sendable @MainActor () -> AppState
 
@@ -83,6 +87,7 @@ class AuthService: ObservableObject {
 
     func login(username: String, password: String) async {
         sessionEpoch &+= 1
+        handshakeToken = nil
         let epoch = sessionEpoch
         guard let url = URL(string: "\(apiBaseURLProvider())\(AppConfig.Endpoints.login)") else {
             error = .invalidURL
@@ -212,6 +217,7 @@ class AuthService: ObservableObject {
         isLoggingOut = true
         refreshGeneration &+= 1
         sessionEpoch &+= 1
+        handshakeToken = nil
 
         /// Cancel any in-flight refresh BEFORE tearing down local
         /// session state — without this, ``performRefresh()`` can
@@ -320,6 +326,7 @@ class AuthService: ObservableObject {
     /// late response from the previous backend is never applied.
     func invalidatePendingRestore() {
         sessionEpoch &+= 1
+        handshakeToken = nil
     }
 
     /// Restore the previous session on a cold start.
@@ -390,6 +397,7 @@ class AuthService: ObservableObject {
             self.currentUser = restored.user
             self.error = nil
             self.isAuthenticated = true
+            self.handshakeToken = (restored.wsToken, restored.wsTokenExp, self.sessionPin())
             self.logger.info("Cold-start session restore succeeded")
             let canRegister = self.hasPermission(.manageSelfAccount)
             Task { @MainActor in
@@ -495,14 +503,34 @@ class AuthService: ObservableObject {
     func refreshWsToken(pinnedTo pin: SessionPin) async -> WsTokenRefresh {
         switch await rotate(payload: nil, pin: pin) {
         case .refreshed(let data):
-            return .token(data.wsToken)
+            return .token(data.wsToken, expiresAt: data.wsTokenExp)
         case .redirectRefused:
             return .redirectRefused
         case .superseded:
             return .superseded
-        case .rejected, .unavailable:
-            return .failed
+        case .rejected:
+            return .rejected
+        case .unavailable:
+            return .unavailable
         }
+    }
+
+    /// The handshake token for the session ``pin`` names. A caller that
+    /// no longer owns that session gets ``WsTokenRefresh/superseded``
+    /// and leaves the restored token alone, so a stale handshake can
+    /// neither spend nor see the current session's token. Otherwise the
+    /// restored token is taken out before it is checked, so it is used
+    /// at most once, and only while it belongs to ``pin`` and passes
+    /// ``HandshakeTokenLifetime``.
+    func handshakeWsToken(pinnedTo pin: SessionPin) async -> WsTokenRefresh {
+        guard callerOwnsSession(pin) else { return .superseded }
+        if let stashed = handshakeToken {
+            handshakeToken = nil
+            if stashed.pin == pin, HandshakeTokenLifetime.isUsable(expiringAt: stashed.expiresAt) {
+                return .token(stashed.token, expiresAt: stashed.expiresAt)
+            }
+        }
+        return await refreshWsToken(pinnedTo: pin)
     }
 
     /// The session as it is now; see ``SessionPin``.
@@ -596,6 +624,7 @@ class AuthService: ObservableObject {
     private func rotate(payload: RefreshTokenPayload?, pin: SessionPin) async -> RefreshAttempt {
         guard callerOwnsSession(pin) else { return .superseded }
         guard currentUser != nil else { return .rejected }
+        handshakeToken = nil
 
         /// Payload callers that need a different wallet scope wait for
         /// every already-running rotation before taking ownership of
