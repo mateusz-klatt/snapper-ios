@@ -967,28 +967,29 @@ final class AuthServiceNetworkTests: XCTestCase {
     /// selection and retries once without a hint. A WebSocket token
     /// caller that coalesced onto the hinted refresh receives the
     /// recovered token, so nothing logs out.
+    ///
+    /// The hinted refresh is held open by ``FirstRefreshGate`` and is
+    /// answered only after the token caller has joined it, so the
+    /// coalescing does not depend on how long the stub takes.
     func testWalletNotFound404RetriesOnceWithoutHintAndKeepsSession() async throws {
-        let (service, appState, defaults) = makeWalletHintService()
+        let (service, appState, defaults, gate) = makeGatedWalletHintService()
         appState.selectedWalletPublicId = "w-gone"
-        let refreshes = RefreshLog()
         MockURLProtocol.requestHandler = { request in
-            let index = refreshes.append(Self.readBody(from: request))
-            if index == 1 {
-                Thread.sleep(forTimeInterval: 0.2)
-                return MockURLProtocol.errorResponse(statusCode: 404, message: "wallet not found")
-            }
-            return try Self.walletRefreshResponse(for: request, wsToken: "recovered-ws-token")
+            try Self.walletRefreshResponse(for: request, wsToken: "recovered-ws-token")
         }
 
         let selectTask = Task { @MainActor in await service.selectActiveWallet("w-gone") }
+        await gate.waitUntilHeld()
         let tokenTask = Task { @MainActor in await service.fetchFreshWsToken() }
+        await service.refreshCallers.waitForEntries(1)
+        gate.releaseWalletNotFound()
         let token = await tokenTask.value
         let selected = await selectTask.value
 
         XCTAssertEqual(token, "recovered-ws-token")
         XCTAssertFalse(selected)
-        XCTAssertEqual(refreshes.count, 2)
-        XCTAssertEqual(refreshes.hints, ["w-gone", nil])
+        XCTAssertEqual(gate.refreshes.count, 2, "The token caller joins the hinted refresh instead of sending its own")
+        XCTAssertEqual(gate.refreshes.hints, ["w-gone", nil])
         XCTAssertNil(appState.selectedWalletPublicId)
         XCTAssertNil(defaults.string(forKey: "selected_wallet_public_id"))
         XCTAssertTrue(service.isAuthenticated)
@@ -997,11 +998,11 @@ final class AuthServiceNetworkTests: XCTestCase {
 
     /// When the hintless retry gets a 401, the failure reaches callers
     /// as before: the REST 401 path that coalesced onto the refresh
-    /// logs out.
+    /// logs out. The hinted refresh is held until the REST caller has
+    /// joined it, so the test does not depend on stub timing.
     func testWalletNotFound404Then401OnRetryLogsOutAsToday() async throws {
-        let (service, appState, _) = makeWalletHintService()
+        let (service, appState, _, gate) = makeGatedWalletHintService()
         appState.selectedWalletPublicId = "w-gone"
-        let refreshes = RefreshLog()
         let logouts = HandlerCallCounter()
         MockURLProtocol.requestHandler = { request in
             let path = request.url?.path ?? ""
@@ -1010,11 +1011,6 @@ final class AuthServiceNetworkTests: XCTestCase {
                 return MockURLProtocol.errorResponse(statusCode: 200, message: "logged out")
             }
             if path.hasSuffix(AppConfig.Endpoints.refresh) {
-                let index = refreshes.append(Self.readBody(from: request))
-                if index == 1 {
-                    Thread.sleep(forTimeInterval: 0.3)
-                    return MockURLProtocol.errorResponse(statusCode: 404, message: "wallet not found")
-                }
                 return MockURLProtocol.errorResponse(statusCode: 401, message: "Invalid refresh token")
             }
             return MockURLProtocol.errorResponse(statusCode: 401, message: "expired")
@@ -1022,19 +1018,56 @@ final class AuthServiceNetworkTests: XCTestCase {
         let client = APIClient(session: mockSession, authService: service)
 
         let selectTask = Task { @MainActor in await service.selectActiveWallet("w-gone") }
-        do {
-            _ = try await client.fetchWallets()
-            XCTFail("A REST 401 whose refresh fails must throw")
-        } catch {
-            XCTAssertEqual((error as? APIError).map { "\($0)" }, "\(APIError.httpError(401))")
+        await gate.waitUntilHeld()
+        let restTask = Task { @MainActor in
+            do {
+                _ = try await client.fetchWallets()
+                return nil as Error?
+            } catch {
+                return error
+            }
         }
+        await service.refreshCallers.waitForEntries(1)
+        gate.releaseWalletNotFound()
+        let restError = await restTask.value
         let selected = await selectTask.value
 
+        XCTAssertEqual((restError as? APIError).map { "\($0)" }, "\(APIError.httpError(401))")
         XCTAssertFalse(selected)
-        XCTAssertEqual(refreshes.count, 2)
-        XCTAssertEqual(refreshes.hints, ["w-gone", nil])
+        XCTAssertEqual(gate.refreshes.count, 2, "The REST caller joins the hinted refresh instead of sending its own")
+        XCTAssertEqual(gate.refreshes.hints, ["w-gone", nil])
         XCTAssertEqual(logouts.value, 1)
         XCTAssertFalse(service.isAuthenticated)
+    }
+
+    /// A wallet-not-found 404 for wallet X says nothing about wallet Y.
+    /// When the persisted selection already points at Y, it stays Y (in
+    /// memory, in UserDefaults and as the committed scope), and only X
+    /// is evicted and recorded as rejected.
+    func testWalletNotFound404ForOtherWalletKeepsPersistedSelection() async throws {
+        let (service, appState, defaults) = makeWalletHintService()
+        appState.availableWallets = [Self.hintWallet("w-x"), Self.hintWallet("w-y")]
+        appState.selectedWalletPublicId = "w-y"
+        appState.recordCommittedWalletScope("w-y")
+        let refreshes = RefreshLog()
+        MockURLProtocol.requestHandler = { request in
+            let index = refreshes.append(Self.readBody(from: request))
+            if index == 1 {
+                return MockURLProtocol.errorResponse(statusCode: 404, message: "wallet not found")
+            }
+            return try Self.walletRefreshResponse(for: request, wsToken: "recovered-ws-token")
+        }
+
+        let selected = await service.selectActiveWallet("w-x")
+
+        XCTAssertFalse(selected)
+        XCTAssertEqual(refreshes.hints, ["w-x", nil])
+        XCTAssertEqual(appState.selectedWalletPublicId, "w-y")
+        XCTAssertEqual(defaults.string(forKey: "selected_wallet_public_id"), "w-y")
+        XCTAssertEqual(appState.committedWalletPublicId, "w-y")
+        XCTAssertEqual(appState.availableWallets.map(\.publicId), ["w-y"])
+        XCTAssertEqual(appState.rejectedWalletIds, ["w-x"])
+        XCTAssertTrue(service.isAuthenticated)
     }
 
     /// A 404 with any other detail is an ordinary refresh failure: no
@@ -1113,6 +1146,46 @@ final class AuthServiceNetworkTests: XCTestCase {
         service.currentUser = Self.refreshTestUser(sessionId: "session-hint")
         service.isAuthenticated = true
         return (service, appState, defaults)
+    }
+
+    /// ``makeWalletHintService()`` with the first refresh request held
+    /// by a ``FirstRefreshGate`` and a service that reports every caller
+    /// that enters a refresh after the hinted one.
+    private func makeGatedWalletHintService() -> (
+        CoalescingProbeAuthService, AppState, UserDefaults, FirstRefreshGate
+    ) {
+        let suiteName = "test.AuthServiceNetworkTests.gated.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let mock = loginLocaleMock!
+        let appState = AppState(
+            userDefaults: defaults,
+            preferredLanguagesProvider: { ["en"] },
+            apiClientProvider: { mock }
+        )
+        let gate = FirstRefreshGate(session: mockSession)
+        let service = CoalescingProbeAuthService(
+            session: mockSession,
+            appStateProvider: { appState },
+            authTransport: { request in try await gate.send(request) }
+        )
+        service.currentUser = Self.refreshTestUser(sessionId: "session-hint")
+        service.isAuthenticated = true
+        return (service, appState, defaults, gate)
+    }
+
+    private static func hintWallet(_ publicId: String) -> WalletInfo {
+        WalletInfo(
+            type: "wallet_info",
+            sequenceId: 1,
+            publicId: publicId,
+            timestamp: Date(timeIntervalSince1970: 0),
+            sessionId: "session-hint",
+            topic: nil,
+            label: publicId,
+            description: nil,
+            isPaper: true
+        )
     }
 
     private nonisolated static func walletRefreshResponse(
@@ -1323,6 +1396,118 @@ private final class RefreshLog: @unchecked Sendable {
                 return nil
             }
             return payload["active_wallet_public_id"] as? String
+        }
+    }
+}
+
+/// Counts the callers that enter a session refresh from outside the
+/// wallet selection (the WebSocket token path and the REST 401 path).
+/// Each caller reaches the shared refresh slot without suspending after
+/// it is counted, so once a waiter resumes, that caller has joined the
+/// refresh that is in flight.
+@MainActor
+private final class RefreshCallerProbe {
+    private var entries = 0
+    private var waiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+
+    func enter() {
+        entries += 1
+        let ready = waiters.filter { $0.count <= entries }
+        waiters.removeAll { $0.count <= entries }
+        ready.forEach { $0.continuation.resume() }
+    }
+
+    func waitForEntries(_ count: Int) async {
+        if entries >= count { return }
+        await withCheckedContinuation { waiters.append((count, $0)) }
+    }
+}
+
+/// ``AuthService`` that reports each WebSocket-token and REST-401
+/// refresh caller to ``refreshCallers`` before it joins the refresh.
+private final class CoalescingProbeAuthService: AuthService {
+    let refreshCallers = RefreshCallerProbe()
+
+    override func fetchFreshWsToken() async -> String? {
+        refreshCallers.enter()
+        return await super.fetchFreshWsToken()
+    }
+
+    override func refreshWsToken(pinnedTo pin: SessionPin) async -> WsTokenRefresh {
+        refreshCallers.enter()
+        return await super.refreshWsToken(pinnedTo: pin)
+    }
+}
+
+/// Auth transport that records every refresh body, holds the first
+/// refresh request until the test answers it with a wallet-not-found
+/// 404, and sends every other request through ``session``. Arrival and
+/// release use continuations only, never delays.
+private final class FirstRefreshGate: @unchecked Sendable {
+    let refreshes = RefreshLog()
+    private let session: URLSession
+    private let lock = NSLock()
+    private var held: (request: URLRequest, continuation: CheckedContinuation<(Data, URLResponse), Error>)?
+    private var claimed = false
+    private var isHeld = false
+    private var heldWaiter: CheckedContinuation<Void, Never>?
+
+    init(session: URLSession) {
+        self.session = session
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        guard request.url?.path.hasSuffix(AppConfig.Endpoints.refresh) == true else {
+            return try await session.authData(for: request)
+        }
+        refreshes.append(request.httpBody)
+        guard claimFirst() else {
+            return try await session.authData(for: request)
+        }
+        return try await withCheckedThrowingContinuation { continuation in
+            let waiter = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                held = (request, continuation)
+                isHeld = true
+                let waiter = heldWaiter
+                heldWaiter = nil
+                return waiter
+            }
+            waiter?.resume()
+        }
+    }
+
+    func waitUntilHeld() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let resumeNow = lock.withLock { () -> Bool in
+                if isHeld { return true }
+                heldWaiter = continuation
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
+    }
+
+    func releaseWalletNotFound() {
+        guard let held = lock.withLock({ () -> (request: URLRequest, continuation: CheckedContinuation<(Data, URLResponse), Error>)? in
+            let current = self.held
+            self.held = nil
+            return current
+        }) else { return }
+        let response = HTTPURLResponse(
+            url: held.request.url!,
+            statusCode: 404,
+            httpVersion: nil,
+            headerFields: [AppConfig.HTTPHeader.contentType: AppConfig.ContentType.json]
+        )!
+        let body = (try? JSONSerialization.data(withJSONObject: ["detail": "wallet not found"])) ?? Data()
+        held.continuation.resume(returning: (body, response))
+    }
+
+    private func claimFirst() -> Bool {
+        lock.withLock {
+            guard !claimed else { return false }
+            claimed = true
+            return true
         }
     }
 }
