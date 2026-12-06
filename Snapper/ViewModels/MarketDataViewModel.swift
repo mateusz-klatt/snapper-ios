@@ -93,6 +93,12 @@ final class MarketDataViewModel {
     /// the current selection via ``filteredPairChips``.
     var pairStats: ListedCachedStatsResponse?
 
+    /// Liveness of the current market subscription: when it started on
+    /// a connected socket and when its last new candle or tick for the
+    /// selection arrived. Feeds ``streamInputs()`` and so the Live dot.
+    /// Heartbeats and order events never touch it.
+    private(set) var streamLiveness = MarketStreamLiveness()
+
     @ObservationIgnored private var selectionGeneration: Int = 0
     @ObservationIgnored private var pendingCandles: [MarketCandle] = []
     @ObservationIgnored private var lastEmittedAt: Date = .distantPast
@@ -593,26 +599,48 @@ final class MarketDataViewModel {
         )
     }
 
-    private func subscribeCurrentSelection() {
-        guard let manager = webSocketManager,
-              let exchange = selectedExchange,
-              let instrument = selectedInstrument else { return }
-        let topics = [
+    /// Candle and tick topics of the current selection, or ``nil``
+    /// while no exchange and instrument are selected.
+    private var currentSelectionTopics: (candle: String, tick: String)? {
+        guard let exchange = selectedExchange, let instrument = selectedInstrument else { return nil }
+        return (
             MarketTopic.candle(exchange: exchange, instrument: instrument.symbol, timeframe: selectedTimeframe),
             MarketTopic.tick(exchange: exchange, instrument: instrument.symbol)
-        ]
-        manager.subscribe(topics: topics)
+        )
+    }
+
+    /// A subscription made on a connected socket starts a new
+    /// liveness window; one queued while offline starts it when the
+    /// ``.connected`` observer resubscribes.
+    private func subscribeCurrentSelection() {
+        guard let manager = webSocketManager, let topics = currentSelectionTopics else { return }
+        manager.subscribe(topics: [topics.candle, topics.tick])
+        if case .connected = manager.connectionState {
+            streamLiveness.subscribe(at: Date())
+        }
     }
 
     private func unsubscribeCurrentSelection() {
-        guard let manager = webSocketManager,
-              let exchange = selectedExchange,
-              let instrument = selectedInstrument else { return }
-        let topics = [
-            MarketTopic.candle(exchange: exchange, instrument: instrument.symbol, timeframe: selectedTimeframe),
-            MarketTopic.tick(exchange: exchange, instrument: instrument.symbol)
-        ]
-        manager.unsubscribe(topics: topics)
+        streamLiveness.reset()
+        guard let manager = webSocketManager, let topics = currentSelectionTopics else { return }
+        manager.unsubscribe(topics: [topics.candle, topics.tick])
+    }
+
+    /// Snapshot of the inputs behind the Market screen's Live dot.
+    /// The View evaluates ``MarketStream/derive(_:now:)`` on it once
+    /// per second so the stale threshold elapses without a timer here.
+    func streamInputs() -> MarketStreamInputs {
+        let topics = currentSelectionTopics.map { [$0.candle, $0.tick] } ?? []
+        let manager = webSocketManager
+        return MarketStreamInputs(
+            connection: manager?.connectionState ?? .disconnected,
+            isReconnectScheduled: manager?.isReconnectScheduled ?? false,
+            hasSelection: manager != nil && !topics.isEmpty,
+            topicsSubscribed: manager?.isSubscribed(to: topics) ?? false,
+            topicsPermitted: topics.allSatisfy { manager?.isPermitted($0) ?? false },
+            subscribedAt: streamLiveness.subscribedAt,
+            lastFrameAt: streamLiveness.lastFrameAt
+        )
     }
 
     private func resubscribeCurrentSelection() {
@@ -732,6 +760,12 @@ final class MarketDataViewModel {
               frame.instrument == instrument.symbol,
               frame.timeframe == selectedTimeframe.rawValue else { return }
         guard let candle = MarketCandle.from(wsCandleData: frame) else { return }
+        streamLiveness.accept(
+            sessionId: frame.sessionId,
+            topic: MarketTopic.candle(exchange: exchange, instrument: instrument.symbol, timeframe: selectedTimeframe),
+            sequence: frame.sequenceId,
+            at: Date()
+        )
         if !isReady {
             pendingCandles.append(candle)
             return
@@ -749,6 +783,12 @@ final class MarketDataViewModel {
               let instrument = selectedInstrument,
               tick.exchange == exchange,
               tick.instrument == instrument.symbol else { return }
+        streamLiveness.accept(
+            sessionId: tick.sessionId,
+            topic: MarketTopic.tick(exchange: exchange, instrument: instrument.symbol),
+            sequence: tick.sequenceId,
+            at: Date()
+        )
         let lastPrice: Decimal?
         if let value = tick.last, let d = Decimal(string: String(describing: value)) {
             lastPrice = d
