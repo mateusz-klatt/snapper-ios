@@ -6,6 +6,19 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Each venue account card has a collapsible Provenance footer, as on Android.
+  It shows the valuation status, the balance and position observation status
+  with their source observation, the reconciliation and evaluation status,
+  and the numeric source of each balance (#263).
+
+### Changed
+
+- Venue balances show the exact decimal the venue reported when the server
+  sends one, instead of a rounded number. A malformed exact value shows as
+  N/A rather than the rounded number (#263).
+
 ## [4.0.2] — 2026-12-05
 
 ### Fixed

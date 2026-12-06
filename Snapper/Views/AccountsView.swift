@@ -127,7 +127,8 @@ struct AccountTruthBanner: View {
     }
 }
 
-/// Venue-account card with balance and open-position tables.
+/// Venue-account card with balance and open-position tables and a
+/// collapsible provenance footer.
 struct AccountCard: View {
     let account: PortfolioAccountState
     let truth: AccountTruth
@@ -140,6 +141,7 @@ struct AccountCard: View {
             balances
             positions
             metadata
+            AccountProvenanceFooter(account: account)
         }
         .padding(16)
         .background(Color.bgSurface, in: RoundedRectangle(cornerRadius: 16))
@@ -185,9 +187,9 @@ struct AccountCard: View {
                         ForEach(entries, id: \.currency) { entry in
                             GridRow {
                                 Text(verbatim: entry.currency)
-                                number(entry.total)
-                                nullableNumber(entry.free)
-                                nullableNumber(entry.used)
+                                amount(exact: entry.totalDecimal, numeric: entry.total)
+                                amount(exact: entry.freeDecimal, numeric: entry.free)
+                                amount(exact: entry.usedDecimal, numeric: entry.used)
                             }
                             .font(.caption.monospaced())
                         }
@@ -279,8 +281,14 @@ struct AccountCard: View {
         Text(verbatim: Self.formatNumber(value, locale: appState.locale))
     }
 
-    private func nullableNumber(_ value: Double?) -> some View {
-        Text(verbatim: value.map { Self.formatNumber($0, locale: appState.locale) } ?? noValue)
+    /// A balance amount: the venue's exact decimal when supplied, else
+    /// the rounded number. A malformed exact value renders as no value.
+    private func amount(exact: String?, numeric: Double?) -> some View {
+        Text(verbatim: AccountProvenance.balanceAmount(
+            exact: exact,
+            numeric: numeric,
+            locale: appState.locale
+        ) ?? noValue)
     }
 
     private func pnl(_ value: Double) -> some View {
@@ -304,12 +312,7 @@ struct AccountCard: View {
     }
 
     static func formatNumber(_ value: Double, locale: AppLocale) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = locale.westernDigitsLocale
-        formatter.numberStyle = .decimal
-        formatter.minimumFractionDigits = 2
-        formatter.maximumFractionDigits = 8
-        return formatter.string(from: NSNumber(value: value)) ?? "0.00"
+        return AccountProvenance.formatNumber(value, locale: locale)
     }
 
     static func formatPnL(_ value: Double, locale: AppLocale) -> String {
@@ -352,6 +355,90 @@ struct AccountCard: View {
         if value > 0 { return Color.financialRising(for: appState) }
         if value < 0 { return Color.financialFalling(for: appState) }
         return .secondary
+    }
+}
+
+/// Collapsible "Provenance" footer of an ``AccountCard``: valuation,
+/// per-component observation status and source observation, the
+/// server-effective reconciliation and latest evaluation status, and
+/// each balance's numeric provenance. Collapsed by default so the card
+/// keeps its table-first layout; every value is the server's, labelled
+/// through the catalog or shown verbatim when the token is unknown.
+struct AccountProvenanceFooter: View {
+    let account: PortfolioAccountState
+
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 10) {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+                    row("accounts.provenance.valuation", value: label(AccountProvenance.valuationStatusKey(account.valuationStatus), raw: account.valuationStatus))
+                    row("accounts.section.balances", value: label(AccountProvenance.componentStatusKey(account.balanceStatus), raw: account.balanceStatus))
+                    row("accounts.provenance.sourceObservation", value: observation(account.balancePayloadSourceObservationId), indented: true)
+                    row("accounts.section.positions", value: label(AccountProvenance.componentStatusKey(account.positionStatus), raw: account.positionStatus))
+                    row("accounts.provenance.sourceObservation", value: observation(account.positionPayloadSourceObservationId), indented: true)
+                    row("accounts.provenance.reconciliation", value: localized(AccountProvenance.reconciliationStatusKey(account.reconciliation.effectiveStatus)))
+                    row("accounts.provenance.evaluation", value: account.reconciliation.evaluationStatus.map { localized(AccountProvenance.evaluationStatusKey($0)) } ?? noValue)
+                }
+                if let balances = account.balances, !balances.isEmpty {
+                    numericSources(balances)
+                }
+            }
+            .padding(.top, 6)
+        } label: {
+            Text(LocalizedStringKey("accounts.provenance.title"))
+                .font(.caption.weight(.semibold))
+                .textCase(.uppercase)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func numericSources(_ balances: [AccountBalanceEntry]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(LocalizedStringKey("accounts.provenance.numericSource"))
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
+                ForEach(balances, id: \.currency) { balance in
+                    GridRow {
+                        Text(verbatim: balance.currency)
+                            .font(.caption.monospaced())
+                        Text(verbatim: balance.numericProvenance.map {
+                            label(AccountProvenance.numericSourceKey($0), raw: $0)
+                        } ?? noValue)
+                        .font(.caption)
+                    }
+                }
+            }
+        }
+    }
+
+    private func row(_ key: String, value: String, indented: Bool = false) -> some View {
+        GridRow {
+            Text(LocalizedStringKey(key))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.leading, indented ? 12 : 0)
+            Text(verbatim: value)
+                .font(indented ? .caption.monospaced() : .caption)
+        }
+    }
+
+    private var noValue: String {
+        return localized("accounts.noValue")
+    }
+
+    private func observation(_ id: Int?) -> String {
+        return AccountProvenance.sourceObservationLabel(id) ?? noValue
+    }
+
+    private func label(_ key: String?, raw: String) -> String {
+        return key.map(localized) ?? raw
+    }
+
+    private func localized(_ key: String) -> String {
+        return LocaleStrings.localized(key, in: appState.locale.catalogLanguage)
     }
 }
 
