@@ -195248,7 +195248,7 @@
         "sr-Latn": {
           "stringUnit": {
             "state": "translated",
-            "value": "Status procjene"
+            "value": "Status procene"
           }
         },
         "bs": {
@@ -196109,7 +196109,7 @@
         "fil": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mga lumang halagang floating-point"
+            "value": "Mga lumang halagang may lumulutang na punto"
           }
         },
         "ms": {
@@ -196934,7 +196934,7 @@
         "fil": {
           "stringUnit": {
             "state": "translated",
-            "value": "May error"
+            "value": "May mali"
           }
         },
         "ms": {
@@ -198309,7 +198309,7 @@
         "fil": {
           "stringUnit": {
             "state": "translated",
-            "value": "Error sa reconciliation"
+            "value": "Mali sa pagtutugma"
           }
         },
         "ms": {

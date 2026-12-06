@@ -73,6 +73,12 @@ enum AccountProvenance {
         return id.map { "#\($0)" }
     }
 
+    /// The most significant digits, and the most fraction digits, an
+    /// exact venue value may carry and still render faithfully.
+    /// ``Decimal`` holds a 38-digit significand, and the display never
+    /// prints more than 38 fraction digits.
+    static let maxExactDigits = 38
+
     /// The display string for one venue balance amount.
     ///
     /// An exact decimal string from the venue always wins over the
@@ -81,12 +87,23 @@ enum AccountProvenance {
     /// the rounded number, so a corrupt payload cannot pass for an
     /// exact one. Without an exact value the numeric field is
     /// formatted with 2 to 8 fraction digits.
+    ///
+    /// Exact values follow Android's rule: trailing fraction zeros are
+    /// stripped, then at least two fraction digits are shown, and no
+    /// other digit is ever rounded away. ``"0"`` and ``"-0"`` render
+    /// as ``0.00`` (zero carries no sign), ``"-1.50"`` as ``-1.50`` and
+    /// ``"1.2300"`` as ``1.23``. Only separators and grouping follow
+    /// the locale. A value that cannot be shown digit for digit (more
+    /// than ``maxExactDigits`` significant digits, more than
+    /// ``maxExactDigits`` fraction digits, such as ``1e-40``, or an
+    /// exponent outside ``Decimal``'s range, such as ``1e200``) yields
+    /// ``nil`` instead of a rounded or truncated figure.
     static func balanceAmount(exact: String?, numeric: Double?, locale: AppLocale) -> String? {
         guard let exact else {
             return numeric.map { formatNumber($0, locale: locale) }
         }
         guard let decimal = parseExactDecimal(exact) else { return nil }
-        let fractionDigits = min(max(2, -Int(decimal.exponent)), 38)
+        let fractionDigits = max(2, -Int(decimal.exponent))
         return decimal.formatted(
             .number
                 .precision(.fractionLength(2...fractionDigits))
@@ -94,13 +111,41 @@ enum AccountProvenance {
         )
     }
 
-    /// Strictly parses a plain or scientific decimal string. Anything
-    /// beyond an optional sign, digits, one decimal point and an
-    /// optional exponent is rejected.
+    /// Strictly parses a plain or scientific decimal string that can be
+    /// displayed exactly. Anything beyond an optional sign, digits, one
+    /// decimal point and an optional exponent is rejected, and so is a
+    /// well-formed value that ``Decimal`` or the display would round
+    /// (see ``balanceAmount(exact:numeric:locale:)``). Zero, in any
+    /// spelling, parses to an unsigned ``Decimal.zero``.
     static func parseExactDecimal(_ value: String) -> Decimal? {
         let pattern = #"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$"#
-        guard value.range(of: pattern, options: .regularExpression) != nil else { return nil }
-        return Decimal(string: value, locale: Locale(identifier: "en_US_POSIX"))
+        guard value.range(of: pattern, options: .regularExpression) != nil,
+              let shape = significandShape(value) else { return nil }
+        if shape.digits == 0 { return .zero }
+        guard shape.digits <= maxExactDigits,
+              -shape.exponent <= maxExactDigits,
+              let decimal = Decimal(string: value, locale: Locale(identifier: "en_US_POSIX")),
+              Int(decimal.exponent) == shape.exponent else { return nil }
+        return decimal
+    }
+
+    /// The count of significant digits and the power of ten of the last
+    /// one for a string already matched by ``parseExactDecimal(_:)``:
+    /// ``"0.01200e3"`` has 2 digits (``12``) with exponent ``0``. Zero
+    /// has 0 digits. Returns ``nil`` when the written exponent does not
+    /// fit in an ``Int``.
+    static func significandShape(_ value: String) -> (digits: Int, exponent: Int)? {
+        let parts = value.lowercased().split(separator: "e", omittingEmptySubsequences: false)
+        guard let written = parts.count == 2 ? Int(parts[1]) : 0 else { return nil }
+        let mantissa = parts[0].filter { $0 != "+" && $0 != "-" }
+        let fraction = mantissa.split(separator: ".", omittingEmptySubsequences: false).dropFirst().first ?? ""
+        let allDigits = mantissa.filter { $0 != "." }
+        let leading = allDigits.drop { $0 == "0" }
+        let significant = leading.reversed().drop { $0 == "0" }
+        let trailingZeros = leading.count - significant.count
+        let (exponent, overflow) = written.subtractingReportingOverflow(fraction.count - trailingZeros)
+        guard !overflow else { return nil }
+        return (significant.count, exponent)
     }
 
     /// Locale-aware decimal with 2 to 8 fraction digits, matching the

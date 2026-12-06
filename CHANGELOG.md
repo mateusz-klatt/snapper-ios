@@ -16,8 +16,9 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Venue balances show the exact decimal the venue reported when the server
-  sends one, instead of a rounded number. A malformed exact value shows as
-  N/A rather than the rounded number (#263).
+  sends one, instead of a rounded number. A malformed exact value, or one too
+  long or too precise to show digit for digit, shows as N/A rather than a
+  rounded number (#263).
 
 ## [4.0.2] — 2026-12-05
 

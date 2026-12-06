@@ -138,6 +138,63 @@ final class AccountProvenanceTests: XCTestCase {
         XCTAssertNil(AccountProvenance.balanceAmount(exact: nil, numeric: nil, locale: .us))
     }
 
+    /// Exact values keep every digit the venue sent: trailing fraction
+    /// zeros are stripped (as on Android), at least two fraction digits
+    /// are shown, and zero carries no sign.
+    func testBalanceAmountExactDisplayRules() {
+        XCTAssertEqual(AccountProvenance.balanceAmount(exact: "0", numeric: 9, locale: .us), "0.00")
+        XCTAssertEqual(AccountProvenance.balanceAmount(exact: "-0", numeric: 9, locale: .us), "0.00")
+        XCTAssertEqual(AccountProvenance.balanceAmount(exact: "-0.000", numeric: 9, locale: .us), "0.00")
+        XCTAssertEqual(AccountProvenance.balanceAmount(exact: "-1.50", numeric: 9, locale: .us), "-1.50")
+        XCTAssertEqual(AccountProvenance.balanceAmount(exact: "1.2300", numeric: 9, locale: .us), "1.23")
+        XCTAssertEqual(
+            AccountProvenance.balanceAmount(exact: "1e-38", numeric: 9, locale: .us),
+            "0.00000000000000000000000000000000000001"
+        )
+        XCTAssertEqual(
+            AccountProvenance.balanceAmount(exact: "12345678901234567890123456789012345678", numeric: 9, locale: .us),
+            "12,345,678,901,234,567,890,123,456,789,012,345,678.00"
+        )
+    }
+
+    /// A value that cannot be shown digit for digit renders as N/A
+    /// instead of a rounded or truncated figure.
+    func testBalanceAmountRejectsValuesItCannotShowExactly() {
+        XCTAssertNil(AccountProvenance.balanceAmount(exact: "1e-40", numeric: 9, locale: .us))
+        XCTAssertNil(AccountProvenance.balanceAmount(exact: "1e-128", numeric: 9, locale: .us))
+        XCTAssertNil(AccountProvenance.balanceAmount(
+            exact: "1234567890123456789012345678901234567891",
+            numeric: 9,
+            locale: .us
+        ))
+        XCTAssertNil(AccountProvenance.balanceAmount(exact: "1e200", numeric: 9, locale: .us))
+        XCTAssertNil(AccountProvenance.balanceAmount(exact: "100e126", numeric: 9, locale: .us))
+        XCTAssertNil(AccountProvenance.balanceAmount(exact: "1e99999999999999999999", numeric: 9, locale: .us))
+    }
+
+    func testBalanceAmountUsesPolishSeparators() {
+        XCTAssertEqual(
+            AccountProvenance.balanceAmount(exact: "12345.5", numeric: 9, locale: .pl),
+            "12\u{00A0}345,50"
+        )
+        XCTAssertEqual(AccountProvenance.balanceAmount(exact: "-1.50", numeric: 9, locale: .pl), "-1,50")
+        XCTAssertEqual(AccountProvenance.balanceAmount(exact: "1.2300", numeric: 9, locale: .pl), "1,23")
+        XCTAssertEqual(AccountProvenance.balanceAmount(exact: "-0", numeric: 9, locale: .pl), "0,00")
+        XCTAssertEqual(
+            AccountProvenance.balanceAmount(exact: "0.123456789012", numeric: 9, locale: .pl),
+            "0,123456789012"
+        )
+    }
+
+    func testSignificandShape() {
+        XCTAssertEqual(AccountProvenance.significandShape("0.01200e3")?.digits, 2)
+        XCTAssertEqual(AccountProvenance.significandShape("0.01200e3")?.exponent, 0)
+        XCTAssertEqual(AccountProvenance.significandShape("-0.000")?.digits, 0)
+        XCTAssertEqual(AccountProvenance.significandShape("1000")?.exponent, 3)
+        XCTAssertNil(AccountProvenance.significandShape("1e99999999999999999999"))
+        XCTAssertNil(AccountProvenance.significandShape("0.1e-9223372036854775808"))
+    }
+
     func testParseExactDecimalAcceptsSignedAndScientificForms() {
         XCTAssertEqual(AccountProvenance.parseExactDecimal("-1.5"), Decimal(string: "-1.5"))
         XCTAssertEqual(AccountProvenance.parseExactDecimal("+.5"), Decimal(string: "0.5"))
@@ -178,6 +235,75 @@ final class AccountProvenanceTests: XCTestCase {
             AccountCard(account: unknown, truth: truth)
         }, appState: appState)
         XCTAssertNotNil(root.window)
+    }
+
+    /// The expanded footer renders the server's provenance as catalog
+    /// labels, verbatim observation ids and verbatim unknown tokens.
+    /// SwiftUI exposes no text or accessibility tree to hosted unit
+    /// tests, so the assertion reads ``AccountProvenanceText``, the
+    /// strings the hosted footer's body renders verbatim, in the hosted
+    /// app's catalog language.
+    func testExpandedFooterRendersProvenanceText() throws {
+        let appState = try makeAppState()
+        let account = makeProvenanceAccount()
+        let root = try host(AccountProvenanceFooter(account: account, initiallyExpanded: true), appState: appState)
+        XCTAssertNotNil(root.window)
+        let text = AccountProvenanceText(account: account, language: appState.locale.catalogLanguage)
+        XCTAssertEqual(text.title, "Provenance")
+        XCTAssertEqual(text.rows, [
+            .init(label: "Valuation", value: "Native currencies only", indented: false),
+            .init(label: "Balances", value: "Observed", indented: false),
+            .init(label: "Source observation", value: "#41", indented: true),
+            .init(label: "Open positions", value: "Not yet observed", indented: false),
+            .init(label: "Source observation", value: "N/A", indented: true),
+            .init(label: "Reconciliation status", value: "Mismatched", indented: false),
+            .init(label: "Evaluation status", value: "Error", indented: false),
+        ])
+        XCTAssertEqual(text.numericSourceTitle, "Numeric provenance")
+        XCTAssertEqual(text.numericSources, [
+            .init(label: "BTC", value: "Raw venue values", indented: false),
+            .init(label: "USD", value: "Legacy floating-point values", indented: false),
+            .init(label: "EUR", value: "mystery", indented: false),
+            .init(label: "PLN", value: "N/A", indented: false),
+        ])
+    }
+
+    /// The same footer resolves through the Polish catalog, and a
+    /// payload without balances has no numeric-provenance rows.
+    func testFooterTextFollowsCatalogLanguage() throws {
+        let polish = AccountProvenanceText(account: makeProvenanceAccount(), language: AppLocale.pl.catalogLanguage)
+        XCTAssertEqual(polish.title, "Pochodzenie")
+        XCTAssertEqual(polish.rows.first?.label, LocaleStrings.localized("accounts.provenance.valuation", in: AppLocale.pl.catalogLanguage))
+        XCTAssertNotEqual(polish.rows.first?.label, "Valuation")
+        let noBalances = makeAccount(
+            valuationStatus: "converted",
+            balanceStatus: "brand_new",
+            positionStatus: "error",
+            balances: nil,
+            balanceSource: nil,
+            positionSource: 7,
+            reconciliation: makeReconciliation(effective: .stale, evaluation: nil)
+        )
+        let text = AccountProvenanceText(account: noBalances, language: AppLocale.us.catalogLanguage)
+        XCTAssertEqual(text.rows.map(\.value), ["converted", "brand_new", "N/A", "Error", "#7", "Stale", "N/A"])
+        XCTAssertTrue(text.numericSources.isEmpty)
+    }
+
+    private func makeProvenanceAccount() -> PortfolioAccountState {
+        return makeAccount(
+            valuationStatus: "native_only",
+            balanceStatus: "observed",
+            positionStatus: "unobserved",
+            balances: [
+                makeBalance(currency: "BTC", totalDecimal: "1", numericProvenance: "venue_raw"),
+                makeBalance(currency: "USD", totalDecimal: "1", numericProvenance: "legacy_float"),
+                makeBalance(currency: "EUR", totalDecimal: nil, numericProvenance: "mystery"),
+                makeBalance(currency: "PLN", totalDecimal: nil, numericProvenance: nil),
+            ],
+            balanceSource: 41,
+            positionSource: nil,
+            reconciliation: makeReconciliation(effective: .mismatched, evaluation: .error)
+        )
     }
 
     private func makeAppState() throws -> AppState {
