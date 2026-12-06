@@ -237,7 +237,8 @@ final class ParityViewHostingTests: XCTestCase {
             pairedGroupId: nil,
             pairedGroupSize: nil,
             pairedGroupIndex: nil,
-            pairedGroupPolicy: nil
+            pairedGroupPolicy: nil,
+            idempotencyKey: nil
         )
     }
 }

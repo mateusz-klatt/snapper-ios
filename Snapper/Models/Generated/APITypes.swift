@@ -4086,6 +4086,7 @@ struct OrderData: Codable, Sendable {
     let pairedGroupSize: Int?
     let pairedGroupIndex: Int?
     let pairedGroupPolicy: String?
+    let idempotencyKey: String?
 
     enum CodingKeys: String, CodingKey {
         case type
@@ -4121,6 +4122,7 @@ struct OrderData: Codable, Sendable {
         case pairedGroupSize = "paired_group_size"
         case pairedGroupIndex = "paired_group_index"
         case pairedGroupPolicy = "paired_group_policy"
+        case idempotencyKey = "idempotency_key"
     }
 }
 
