@@ -171,6 +171,30 @@ final class MarketDataViewModelStreamTests: XCTestCase {
         XCTAssertFalse(viewModel.streamInputs().topicsDenied)
     }
 
+    /// A late denial for the subscription a timeframe change replaced
+    /// lands on the shared tick topic: the dot is Offline for that
+    /// window, because only the candle topic counts as subscribed, but
+    /// it is not an all-topics denial, and the newer acknowledgement
+    /// clears it back to Reconnecting.
+    func testLateDenialAfterTimeframeChangeIsClearedByTheNewerAck() async {
+        let viewModel = MarketDataViewModel(api: mockAPI, webSocketManager: manager)
+        await viewModel.start()
+        defer { viewModel.stop() }
+        manager.handleRawMessage(authComplete(availableTopics: ["market."]))
+        await waitUntil { viewModel.streamLiveness.subscribedAt != nil }
+        let old = marketTopics(viewModel)
+
+        await viewModel.selectTimeframe(.fifteenMinutes)
+        manager.handleRawMessage(subscriptionAck(status: "denied", accepted: [], denied: old))
+        XCTAssertFalse(viewModel.streamInputs().topicsDenied)
+        XCTAssertFalse(viewModel.streamInputs().topicsSubscribed)
+        XCTAssertEqual(state(of: viewModel), .disconnected)
+
+        manager.handleRawMessage(subscriptionAck(status: "subscribed", accepted: marketTopics(viewModel), denied: []))
+        XCTAssertTrue(viewModel.streamInputs().topicsSubscribed)
+        XCTAssertEqual(state(of: viewModel), .reconnecting)
+    }
+
     func testSelectionChangeStartsNewLivenessWindow() async {
         let viewModel = MarketDataViewModel(api: mockAPI, webSocketManager: manager)
         await viewModel.start()

@@ -66,7 +66,20 @@ class WebSocketManager: ObservableObject {
     /// acknowledgement accepts it, the topic is unsubscribed, or
     /// ``disconnect()`` stops the client. Never changes what the
     /// replay sends.
-    private var deniedTopics: Set<String> = []
+    ///
+    /// Every real change publishes ``objectWillChange`` before the
+    /// write. A denial or an accepting acknowledgement can arrive on a
+    /// socket that stays up, with no connection change and no market
+    /// frame; views that hold the manager as an environment object,
+    /// such as ``MarketDataView``, must still re-evaluate the inputs
+    /// behind the Market dot.
+    private var deniedTopics: Set<String> = [] {
+        willSet {
+            if newValue != deniedTopics {
+                objectWillChange.send()
+            }
+        }
+    }
 
     enum ConnectionState: Equatable {
         case disconnected
@@ -438,6 +451,12 @@ class WebSocketManager: ObservableObject {
     /// resurrect a denial. Unsubscribe acknowledgements change
     /// nothing, and ``subscribedTopics`` stays as it is so the replay
     /// keeps asking for denied topics on the next reconnect.
+    ///
+    /// Acknowledgements carry no request id. One still in flight for a
+    /// subscription that was just replaced, for example by a timeframe
+    /// change that resubscribes the same tick topic, is applied to the
+    /// topics it shares with the new subscription; the newer
+    /// acknowledgement then overrides it.
     private func applySubscriptionResult(data: Data) {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom(SnapperJSON.decodeFractionalOrPlainISO8601)

@@ -170,6 +170,49 @@ final class WebSocketManagerSubscriptionAckTests: XCTestCase {
         manager.disconnect()
     }
 
+    /// A default-topic acknowledgement after a market denial, such as
+    /// the heartbeat subscribe on ``auth_complete`` or ``reauth_ok``,
+    /// accepts only its own topics: the market denial must hold.
+    func testDefaultTopicAckDoesNotClearTheMarketDenial() {
+        let manager = connectedManager(tasks: [FakeWebSocketTask()])
+        manager.handleRawMessage(ack(status: "denied", accepted: [], denied: Self.market))
+
+        manager.handleRawMessage(ack(status: "subscribed", accepted: ["system.heartbeats."], denied: []))
+        XCTAssertTrue(manager.isDenied(Self.market))
+        XCTAssertFalse(manager.isSubscribed(to: Self.market))
+
+        manager.handleRawMessage(ack(status: "partial", accepted: ["system.heartbeats."], denied: ["orders.events."]))
+        XCTAssertTrue(manager.isDenied(Self.market))
+        XCTAssertFalse(manager.isDenied(["orders.events."]), "Topics never subscribed are not recorded")
+        manager.disconnect()
+    }
+
+    /// Acknowledgements carry no request id, so one in flight for a
+    /// replaced subscription cannot be told apart from the current
+    /// one. On a timeframe change the tick topic is unsubscribed and
+    /// subscribed again; a late denial for the old request then denies
+    /// the tick topic of the new subscription until the newer
+    /// acknowledgement arrives and clears it. The old candle topic is
+    /// no longer subscribed, so its denial is ignored, and the window
+    /// is never an all-topics denial of the new selection.
+    func testLateAckForReplacedSubscriptionIsClearedByTheNewerAck() {
+        let manager = connectedManager(tasks: [FakeWebSocketTask()])
+        let newCandle = "market.kraken.BTC-USD.candles.15m"
+        manager.unsubscribe(topics: Self.market)
+        manager.subscribe(topics: [newCandle, Self.tick])
+
+        manager.handleRawMessage(ack(status: "denied", accepted: [], denied: Self.market))
+        XCTAssertTrue(manager.isDenied([Self.tick]), "The late denial hits the shared tick topic")
+        XCTAssertFalse(manager.isDenied([Self.candle]), "The replaced candle topic is ignored")
+        XCTAssertFalse(manager.isDenied([newCandle, Self.tick]))
+        XCTAssertFalse(manager.isSubscribed(to: [newCandle, Self.tick]))
+
+        manager.handleRawMessage(ack(status: "subscribed", accepted: [newCandle, Self.tick], denied: []))
+        XCTAssertFalse(manager.isDenied([Self.tick]))
+        XCTAssertTrue(manager.isSubscribed(to: [newCandle, Self.tick]))
+        manager.disconnect()
+    }
+
     func testUnsubscribeAckMalformedAckAndEmptyQueryChangeNothing() {
         let manager = connectedManager(tasks: [FakeWebSocketTask()])
 
