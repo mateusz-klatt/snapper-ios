@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Compact wallet selector surfaced in the Home tab toolbar.
+/// Compact wallet selector surfaced in the toolbar of every
+/// wallet-scoped tab (Home, Positions, Orders, Accounts, Signals).
 ///
 /// Refactored to MVVM in v0.3.1 — the View is a thin Menu binder
 /// over `WalletPickerViewModel`. Async `loadWallets()`, error
@@ -37,11 +38,7 @@ struct WalletPicker: View {
                 } else {
                     ForEach(viewModel.availableWallets, id: \.publicId) { wallet in
                         Button {
-                            Task {
-                                if await authService.selectActiveWallet(wallet.publicId) {
-                                    viewModel.selectWallet(wallet.publicId)
-                                }
-                            }
+                            Task { await viewModel.pickWallet(wallet.publicId, using: authService) }
                         } label: {
                             HStack {
                                 Text(verbatim: WalletPickerViewModel.walletDisplayName(
