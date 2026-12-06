@@ -4,9 +4,11 @@ import SwiftUI
 /// ``PositionsView`` (``GET /api/portfolio/pnl/series``).
 ///
 /// Read-only v1: window / granularity / valuation-currency controls, a
-/// hand-rolled three-series line chart, an incompleteness summary, and
-/// the latest point's attribution + per-instrument contribution
-/// tables. No decision markers, no interaction, no live telemetry. The
+/// hand-rolled three-series line chart, an incompleteness summary, the
+/// equity plane (stocks, drawdown, sampling coverage and caveats), the
+/// latest point's attribution + per-instrument contribution tables,
+/// and the calculation history (provenance, FX rate sources, operator
+/// corrections). No decision markers, no live telemetry. The
 /// wallet selection is inherited from the ``WalletPicker`` in the
 /// shared ``PositionsView`` toolbar.
 ///
@@ -174,6 +176,7 @@ private struct PnlTimelineContent: View {
                 messageKey: "positions.timeline.empty.message",
                 systemImage: "chart.xyaxis.line"
             )
+            PnlCalculationHistorySection(data: data)
         } else {
             VStack(alignment: .leading, spacing: 16) {
                 if viewModel.incompleteCount > 0 {
@@ -190,10 +193,16 @@ private struct PnlTimelineContent: View {
                 .padding()
                 .background(Color.bgSurface)
                 .clipShape(RoundedRectangle(cornerRadius: 16))
+                PnlEquitySection(
+                    coverage: data.equityCoverage,
+                    points: data.points,
+                    valuationCcy: data.valuationCcy
+                )
                 if let latest = viewModel.latestPoint {
                     PnlAttributionSection(attribution: latest.attribution, valuationCcy: data.valuationCcy)
                     PnlContributionSection(contributions: latest.perInstrument, valuationCcy: data.valuationCcy)
                 }
+                PnlCalculationHistorySection(data: data)
             }
         }
     }
@@ -597,5 +606,251 @@ private struct PnlContributionSection: View {
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
+    }
+}
+
+/// Equity plane of the series: the latest sampled equity, cash and
+/// position-value stocks, current and deepest drawdown, the sampling
+/// coverage line, and the "How to read this" caveats.
+///
+/// The coverage line always renders so an unsampled wallet states
+/// that it is unsampled; the stock rows and caveats render only once
+/// the equity plane has been sampled. A withheld stock reads
+/// "Withheld", never zero.
+struct PnlEquitySection: View {
+    let coverage: PnlEquityCoverageData
+    let points: [PnlTimelinePointData]
+    let valuationCcy: String
+
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            PnlSectionHeader(titleKey: "positions.timeline.equity.seriesLabel", valuationCcy: valuationCcy)
+            Text(verbatim: coverageLine)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let basis = PnlTimelineDetails.coverageBasisLine(coverage, formatDate: formatDate) {
+                Text(verbatim: basis)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            if coverage.sampled {
+                stocks
+                drawdownFootnote
+                honesty
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.bgSurface)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var language: CatalogLanguage { appState.locale.catalogLanguage }
+
+    private var coverageLine: String {
+        let sampled = LocaleStrings.localized(coverage.sampled ? "common.yes" : "common.no", in: language)
+        let minutes = Double(coverage.completeMinutes).formattedDecimal(in: appState.locale, fractionDigits: 0)
+        return String(
+            format: LocaleStrings.localized("positions.timeline.equity.coverage", in: language),
+            locale: appState.locale.westernDigitsLocale,
+            sampled,
+            minutes
+        )
+    }
+
+    private var stocks: some View {
+        let latest = PnlTimelineDetails.latestSampledPoint(points)
+        return Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+            stockRow("positions.timeline.equity.seriesLabel", value: latest?.equity.map(money))
+            stockRow("positions.timeline.equity.cashPosition.cash", value: latest?.cash.map(money))
+            stockRow("positions.timeline.equity.cashPosition.position", value: latest?.positionValue.map(money))
+            stockRow("positions.timeline.equity.drawdown.current", value: latest?.drawdown.map(percent))
+            stockRow("positions.timeline.equity.drawdown.max", value: PnlTimelineDetails.maxDrawdown(points).map(percent))
+        }
+    }
+
+    private var drawdownFootnote: some View {
+        var text = LocaleStrings.localized("positions.timeline.equity.drawdown.definition", in: language)
+        if PnlTimelineDetails.showsFlowsCaveat(coverage) {
+            text += " " + LocaleStrings.localized("positions.timeline.equity.drawdown.flowsCaveat", in: language)
+        }
+        return Text(verbatim: text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private var honesty: some View {
+        let notes = PnlTimelineDetails.honestyNotes(coverage)
+        if !notes.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(LocalizedStringKey("positions.timeline.equity.honesty.title"))
+                    .font(.caption.weight(.semibold))
+                ForEach(notes, id: \.self) { note in
+                    Text(verbatim: note.text(language: language, locale: appState.locale.westernDigitsLocale))
+                        .font(.caption)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+
+    private func stockRow(_ key: String, value: String?) -> some View {
+        GridRow {
+            Text(LocalizedStringKey(key))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            if let value {
+                Text(verbatim: value)
+                    .font(.subheadline.monospacedDigit())
+            } else {
+                Text(LocalizedStringKey("positions.timeline.attribution.withheld"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func money(_ value: Double) -> String {
+        return value.formattedStock(in: appState.locale)
+    }
+
+    private func percent(_ value: Double) -> String {
+        return value.formattedPercent(in: appState.locale, fractionDigits: 2)
+    }
+
+    private func formatDate(_ date: Date) -> String {
+        return LocaleFormatters.timestamp(for: appState.locale).string(from: date)
+    }
+}
+
+/// How the figures were calculated: the execution-history status, the
+/// calculation version, mark source and as-of time, the requested
+/// window, the FX rate sources, and — when an operator repudiated
+/// recorded executions — the corrections excluded from the figures,
+/// behind a disclosure.
+struct PnlCalculationHistorySection: View {
+    let data: PnlSeriesData
+
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(LocalizedStringKey("positions.timeline.executionHistory.title"))
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Text(verbatim: statusLine)
+                .font(.subheadline)
+            Text(verbatim: provenanceLine)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(verbatim: "\(formatDate(data.fromTime)) — \(formatDate(data.toTime))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ForEach(Array(data.rateSources.enumerated()), id: \.offset) { _, source in
+                Text(verbatim: PnlTimelineDetails.rateSourceLabel(source))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            if !data.executionHistory.corrections.isEmpty {
+                corrections
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.bgSurface)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var language: CatalogLanguage { appState.locale.catalogLanguage }
+
+    private var statusLine: String {
+        let status = LocaleStrings.localized(
+            PnlTimelineDetails.executionHistoryStatusKey(data.executionHistory.status),
+            in: language
+        )
+        return String(
+            format: LocaleStrings.localized("positions.timeline.executionHistory.status", in: language),
+            status
+        )
+    }
+
+    private var provenanceLine: String {
+        return String(
+            format: LocaleStrings.localized("positions.timeline.provenance.calculation", in: language),
+            data.calcVersion,
+            data.markSource,
+            formatDate(data.asOf)
+        )
+    }
+
+    private var corrections: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(LocalizedStringKey("positions.timeline.executionHistory.summary"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(data.executionHistory.corrections, id: \.correctionPublicId) { correction in
+                        correctionRow(correction)
+                    }
+                }
+                .padding(.top, 6)
+            } label: {
+                Text(verbatim: String(
+                    format: LocaleStrings.localized(
+                        "positions.timeline.executionHistory.correctionCount",
+                        in: language
+                    ),
+                    locale: appState.locale.westernDigitsLocale,
+                    data.executionHistory.corrections.count
+                ))
+                .font(.subheadline.weight(.medium))
+            }
+        }
+    }
+
+    private func correctionRow(_ correction: PnlExecutionCorrectionData) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(LocalizedStringKey(PnlTimelineDetails.correctionReasonKey(correction.reason)))
+                    .font(.subheadline.weight(.medium))
+                Text(verbatim: PnlTimelineDetails.correctionScopeLabel(correction))
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.secondary.opacity(0.12), in: Capsule())
+            }
+            Text(verbatim: String(
+                format: LocaleStrings.localized("positions.timeline.executionHistory.correctionTime", in: language),
+                formatDate(correction.correctionTime)
+            ))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            identifier("positions.timeline.executionHistory.targetExecutionId", value: correction.targetExecutionPublicId)
+            identifier("positions.timeline.executionHistory.correctionId", value: correction.correctionPublicId)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.bgBase, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func identifier(_ key: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(LocalizedStringKey(key))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(verbatim: value)
+                .font(.caption2.monospaced())
+                .textSelection(.enabled)
+        }
+    }
+
+    private func formatDate(_ date: Date) -> String {
+        return LocaleFormatters.timestamp(for: appState.locale).string(from: date)
     }
 }
