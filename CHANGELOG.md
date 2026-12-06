@@ -6,6 +6,13 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The Orders tab has the wallet picker in its toolbar, as Positions does, so
+  the wallet can be switched from Orders and the order list follows the
+  selected wallet. This matches Android. A wallet that is no longer visible is
+  never sent to the backend (#243).
+
 ## [4.0.2] — 2026-12-05
 
 ### Fixed
