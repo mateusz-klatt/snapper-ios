@@ -117,6 +117,40 @@ final class ParityViewHostingTests: XCTestCase {
         XCTAssertTrue(OrdersEmptyStateOverlay(viewModel: viewModel, segment: .fills).isVisible)
     }
 
+    /// The Market status row renders the stream dot in every state,
+    /// and the loading spinner and snapshot error still take its place.
+    func testMarketStatusRowRendersStreamDotAndPrecedence() throws {
+        let appState = try makeAppState(api: MockAPIClient())
+        let now = Date()
+        let live = MarketStreamInputs(
+            connection: .connected, isReconnectScheduled: false, hasSelection: true,
+            topicsSubscribed: true, topicsPermitted: true, topicsDenied: false, subscribedAt: now, lastFrameAt: now
+        )
+        let offline = MarketStreamInputs(
+            connection: .disconnected, isReconnectScheduled: false, hasSelection: true,
+            topicsSubscribed: false, topicsPermitted: false, topicsDenied: false, subscribedAt: nil, lastFrameAt: nil
+        )
+        XCTAssertEqual(MarketStream.derive(live, now: now), .live)
+        XCTAssertEqual(MarketStream.derive(offline, now: now), .disconnected)
+
+        let root = try host(VStack {
+            MarketStatusRow(isDelayed: true, streamInputs: live, isLoading: false, loadError: nil)
+            MarketStatusRow(isDelayed: false, streamInputs: offline, isLoading: false, loadError: nil)
+            MarketStatusRow(isDelayed: false, streamInputs: live, isLoading: true, loadError: nil)
+            MarketStatusRow(isDelayed: false, streamInputs: live, isLoading: false, loadError: .httpError(503))
+            ForEach([MarketStreamState.live, .stale, .reconnecting, .disconnected], id: \.labelKey) { state in
+                MarketStreamIndicator(state: state, language: appState.locale.catalogLanguage)
+            }
+        }, appState: appState)
+        XCTAssertNotNil(root.window, "The status rows must render in a live window")
+
+        XCTAssertEqual(MarketStreamIndicator.color(for: .live), .brandGreen)
+        XCTAssertEqual(MarketStreamIndicator.color(for: .stale), .orange)
+        XCTAssertEqual(MarketStreamIndicator.color(for: .reconnecting), .orange)
+        XCTAssertEqual(MarketStreamIndicator.color(for: .disconnected), .gray)
+        XCTAssertEqual(MarketStreamState.live.label(in: appState.locale.catalogLanguage), "Live")
+    }
+
     private func makeAppState(api: MockAPIClient) throws -> AppState {
         let suite = "ParityViewHostingTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -203,7 +237,8 @@ final class ParityViewHostingTests: XCTestCase {
             pairedGroupId: nil,
             pairedGroupSize: nil,
             pairedGroupIndex: nil,
-            pairedGroupPolicy: nil
+            pairedGroupPolicy: nil,
+            idempotencyKey: nil
         )
     }
 }

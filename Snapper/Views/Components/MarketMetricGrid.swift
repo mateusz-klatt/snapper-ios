@@ -106,14 +106,17 @@ struct MarketMetricCard: View {
 /// Status row below the chart. Surfaces:
 /// - "Delayed data" pill when ``isDelayed == true`` on the
 ///   latest ``TickData`` frame.
-/// - Loading / error indicators driven by the VM.
-/// - "Live" badge when ``isReady`` is true and no error is
-///   present.
+/// - Loading / error indicators driven by the VM; both take
+///   precedence over the stream dot.
+/// - Otherwise the market stream dot from ``streamInputs``,
+///   re-derived once per second so the stale threshold elapses
+///   without a timer in the VM. It follows the market WebSocket
+///   stream, not the REST snapshot.
 struct MarketStatusRow: View {
     @Environment(AppState.self) private var appState
 
     let isDelayed: Bool
-    let isReady: Bool
+    let streamInputs: MarketStreamInputs
     let isLoading: Bool
     let loadError: APIError?
 
@@ -136,13 +139,13 @@ struct MarketStatusRow: View {
                     .font(.caption)
                     .foregroundColor(.brandRed)
                     .lineLimit(2)
-            } else if isReady {
-                Circle()
-                    .fill(Color.brandGreen)
-                    .frame(width: 8, height: 8)
-                Text(LocalizedStringKey("market.data.status.live"))
-                    .font(.caption)
-                    .foregroundColor(.textSecondary)
+            } else {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    MarketStreamIndicator(
+                        state: MarketStream.derive(streamInputs, now: context.date),
+                        language: appState.locale.catalogLanguage
+                    )
+                }
             }
             Spacer()
             if isDelayed {
@@ -155,5 +158,42 @@ struct MarketStatusRow: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6))
             }
         }
+    }
+}
+
+/// Market stream dot and label. The row carries the
+/// ``market.stream`` identifier; the dot carries
+/// ``market.stream.dot.<green|orange|grey>`` and the spoken label, so
+/// VoiceOver announces the state once.
+struct MarketStreamIndicator: View {
+    let state: MarketStreamState
+    let language: CatalogLanguage
+
+    /// Dot colour: brand green when live, system orange when stale or
+    /// reconnecting, system grey when offline.
+    static func color(for state: MarketStreamState) -> Color {
+        switch state {
+        case .live: return .brandGreen
+        case .stale, .reconnecting: return .orange
+        case .disconnected: return .gray
+        }
+    }
+
+    var body: some View {
+        let label = state.label(in: language)
+        HStack(spacing: 6) {
+            Circle()
+                .fill(Self.color(for: state))
+                .frame(width: 8, height: 8)
+                .accessibilityElement()
+                .accessibilityLabel(Text(verbatim: label))
+                .accessibilityIdentifier(state.dotAccessibilityIdentifier)
+            Text(verbatim: label)
+                .font(.caption)
+                .foregroundColor(.textSecondary)
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("market.stream")
     }
 }

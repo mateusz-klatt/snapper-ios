@@ -12,12 +12,14 @@ private struct AiReviewRejectRequest: Identifiable {
 
 /// AI-review screen with two feeds behind one title.
 ///
-/// A **delegate session** (`delegate_public_id` present + `read:signals`)
-/// gets a segmented `Pending | Decisions`: the actionable inbox of
-/// CONSULT reviews routed to this delegate, plus per-row approve /
-/// reject, alongside the audit list. Every other session sees only the
-/// read-only audit list of AI-delegate decisions from
-/// `GET /api/ai-reviews` — no segment, unchanged behavior.
+/// Two surfaces, each shown only to a session that can load it:
+/// **Pending** for a delegate session (`delegate_public_id` present +
+/// `read:signals`) — the actionable inbox of CONSULT reviews routed to
+/// this delegate, plus per-row approve / reject — and **Decisions** for a
+/// session holding `read:ai_reviews` — the read-only audit list of
+/// AI-delegate decisions from `GET /api/ai-reviews`. The segmented
+/// control appears only when both are available; a pure delegate sees
+/// the inbox alone and a non-delegate the audit list alone.
 ///
 /// Pushed from ``HomeView`` (nested in its ``NavigationStack``) rather
 /// than owning a tab, mirroring ``BacktestsView``. Neither feed is
@@ -37,28 +39,32 @@ struct AiReviewsView: View {
     @State private var rationales: [String: String] = [:]
     @State private var rejectRequest: AiReviewRejectRequest?
 
+    /// Test seam: a hosting test injects a ViewModel wired to a mock API
+    /// and fixed permissions. Production passes nothing, and the view
+    /// builds its own ViewModel on first appearance.
+    init(viewModel: AiReviewsViewModel? = nil) {
+        _viewModel = State(initialValue: viewModel)
+    }
+
     var body: some View {
         Group {
             if let viewModel {
-                if viewModel.showsPendingInbox {
+                let segments = viewModel.segments
+                let shown = AiReviewsViewModel.resolvedSegment(segment, available: segments)
+                if segments.count > 1 {
                     VStack(spacing: 0) {
                         Picker(LocalizedStringKey("aiReviews.segment.label"), selection: $segment) {
-                            ForEach(AiReviewsSegment.allCases) { value in
+                            ForEach(segments) { value in
                                 Text(LocalizedStringKey(value.titleKey)).tag(value)
                             }
                         }
                         .pickerStyle(.segmented)
                         .padding()
 
-                        switch segment {
-                        case .pending:
-                            pendingList(viewModel)
-                        case .decisions:
-                            decisionsContent(viewModel)
-                        }
+                        segmentContent(shown, viewModel: viewModel)
                     }
                 } else {
-                    decisionsContent(viewModel)
+                    segmentContent(shown, viewModel: viewModel)
                 }
             } else {
                 ProgressView(LocalizedStringKey("common.loading"))
@@ -122,16 +128,27 @@ struct AiReviewsView: View {
         }
     }
 
+    /// The feed behind one segment.
+    @ViewBuilder
+    private func segmentContent(_ shown: AiReviewsSegment, viewModel: AiReviewsViewModel) -> some View {
+        switch shown {
+        case .pending:
+            pendingList(viewModel)
+        case .decisions:
+            decisionsContent(viewModel)
+        }
+    }
+
     /// Ids currently in the inbox — the stale-confirmation trigger.
     private var pendingReviewIds: [String] {
         return viewModel?.pending.map(\.reviewPublicId) ?? []
     }
 
     /// The read-only audit list — loading placeholder, whole-screen error
-    /// state, or the list itself. Unchanged from the pre-inbox screen; in
-    /// delegate mode it is scoped to the `Decisions` segment so a failing
-    /// audit fetch (a pure `aiDelegate` holds no `read:ai_reviews`) can
-    /// never blank the inbox next to it.
+    /// state, or the list itself. In delegate mode it is scoped to the
+    /// `Decisions` segment so a failing audit fetch can never blank the
+    /// inbox next to it. A session without `read:ai_reviews` never reaches
+    /// it unless it has no inbox either, and then it shows the empty list.
     @ViewBuilder
     private func decisionsContent(_ viewModel: AiReviewsViewModel) -> some View {
         if viewModel.isLoading && viewModel.reviews.isEmpty {
