@@ -50,6 +50,10 @@ actor FakeAuthService: AuthRefreshing {
     /// Pins passed to ``logoutIfCurrent(_:)``.
     var logoutPins: [SessionPin] = []
 
+    func setCurrentPin(_ pin: SessionPin) {
+        currentPin = pin
+    }
+
     func setSessionIsCurrent(_ current: Bool) {
         sessionIsCurrent = current
     }
@@ -83,6 +87,22 @@ actor FakeAuthService: AuthRefreshing {
 
     func requestContext(for target: RequestTarget) async -> RequestContext {
         RequestContext(pin: currentPin, baseURL: target.clientBaseURL(), target: target)
+    }
+
+    /// The signed-in user's public ID ``createContext`` checks against.
+    var currentIdentity: String?
+
+    func setCurrentIdentity(_ identity: String?) {
+        currentIdentity = identity
+    }
+
+    /// Identities passed to ``createContext(for:ifCurrent:identity:)``.
+    var createContextIdentities: [String] = []
+
+    func createContext(for target: RequestTarget, ifCurrent pin: SessionPin, identity: String) async -> RequestContext? {
+        createContextIdentities.append(identity)
+        guard currentIdentity == identity else { return nil }
+        return await replayContext(for: target, ifCurrent: pin)
     }
 
     func replayContext(for target: RequestTarget, ifCurrent pin: SessionPin) async -> RequestContext? {
