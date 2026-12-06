@@ -222,15 +222,33 @@ class WebSocketManager: ObservableObject {
     /// dropped — the server's permission authorization remains the
     /// single source of truth.
     private func replayPendingSubscriptions() {
-        let allowed = Set(availableTopics)
         let merged = subscribedTopics.union(pendingSubscriptions)
-        let filtered = merged.filter { topic in
-            allowed.contains(topic) || allowed.contains(where: { topic.hasPrefix($0) })
-        }
+        let filtered = merged.filter { isPermitted($0) }
         subscribedTopics = filtered
         pendingSubscriptions.removeAll()
         guard !filtered.isEmpty else { return }
         sendEnvelope(["type": "subscribe", "topics": Array(filtered)], counter: .control)
+    }
+
+    /// Whether the session's server-shipped ``availableTopics`` permit
+    /// ``topic``: an exact match, or a registry root that prefixes it.
+    /// The same roots-or-prefix rule the replay filter applies.
+    func isPermitted(_ topic: String) -> Bool {
+        availableTopics.contains(topic) || availableTopics.contains(where: { topic.hasPrefix($0) })
+    }
+
+    /// Whether every topic in ``topics`` is in the confirmed
+    /// subscription set. Queued subscriptions made while not
+    /// ``.connected`` do not count until the next replay confirms them.
+    func isSubscribed(to topics: [String]) -> Bool {
+        topics.allSatisfy { subscribedTopics.contains($0) }
+    }
+
+    /// Whether a backoff reconnect is scheduled after a dropped
+    /// socket. False after ``disconnect()``, an auth failure, or once
+    /// repeated redirect refusals stop the reconnect loop.
+    var isReconnectScheduled: Bool {
+        shouldReconnect && reconnectWorkItem != nil
     }
 
     /// iOS-side preferred default topics. Intersected with the
