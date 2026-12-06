@@ -816,6 +816,7 @@ final class APIClientSurfaceTests: XCTestCase {
             "status": "pending",
             "deadline": "2026-01-01T01:00:00Z",
             "fanout_after": "2026-01-01T00:00:00Z",
+            "can_decide": true,
             "instrument": "BTC/USD",
             "signal_envelope": ["thesis": "momentum breakout"]
         ]

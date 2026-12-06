@@ -39,7 +39,8 @@ final class ProtocolAndBridgeTests: XCTestCase {
             pairedGroupId: nil,
             pairedGroupSize: nil,
             pairedGroupIndex: nil,
-            pairedGroupPolicy: nil
+            pairedGroupPolicy: nil,
+            idempotencyKey: nil
         )
         let position = PositionData(
             type: nil,
@@ -63,6 +64,7 @@ final class ProtocolAndBridgeTests: XCTestCase {
             sourceVenueEventId: nil,
             positionCyclePublicId: nil,
             walletPublicId: nil,
+            canProtect: nil,
             isDust: nil,
             quantityDecimals: nil,
             priceDecimals: nil

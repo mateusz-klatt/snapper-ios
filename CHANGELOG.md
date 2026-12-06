@@ -6,6 +6,59 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The P&L timeline shows two more sections that Android already had. An Equity
+  card lists the latest equity, cash and position value, the current and
+  deepest drawdown, how many minutes were sampled, and notes on how to read
+  the figures, such as a spot-only scope or a currency restatement. A
+  Calculation history card lists the execution-history status, the calculation
+  version, mark source and as-of time, the window, the FX rate sources and,
+  behind a disclosure, any executions an operator corrected (#262).
+
+### Changed
+
+- Home shows the AI Reviews card only when the screen has something to
+  show: the decision history (`read:ai_reviews`), or the pending inbox of an
+  AI delegate that can decide on reviews (`read:signals` and
+  `submit:ai_review_decision`). A signed-in user who can decide but is not a
+  delegate no longer opens a screen that can only show a load error, and Home
+  no longer fetches the pending count for a card it does not show. This
+  matches Android (#261).
+- The "Live" dot on the Market screen now shows the state of the market data
+  stream for the selected instrument, instead of only whether the chart loaded.
+  It is green "Live" while candles or ticks arrive, orange "Stale" after 30
+  seconds without one, orange "Reconnecting" while the connection is retried,
+  and grey "Offline" when the app is disconnected or the market data is not
+  permitted. Heartbeats and order events do not count. The "Connected" badge
+  on Home is unchanged. This matches Android (#260).
+
+### Fixed
+
+- A new order is no longer lost or placed twice when the connection drops
+  or the app closes while it is being sent (#258). The new order sheet now
+  has a Review step, and Confirm sends the order. The app saves the order
+  on the device before sending it. If it can't tell whether the order went
+  through, a banner at the top of the app says so, even after a relaunch.
+  The banner shows the order and how long ago it was sent, and offers
+  Check Orders (which shows the wallet the order was placed in), Retry
+  (which reuses the same order key, so the backend never places it
+  twice) and Dismiss. New orders are paused until the
+  banner is resolved. If the backend says the order was already
+  submitted, the banner says so and offers no Retry. Signing out with
+  such an order shows a warning, and the order appears again when you
+  sign back in to the same account.
+- When the server refuses the market data for the selected instrument, the
+  Market dot now shows grey "Offline" instead of orange "Reconnecting". It
+  stays "Offline" while the app retries the connection, until the server
+  accepts the market data again or you pick another instrument. A dropped
+  connection still shows "Reconnecting". This matches Android (#281).
+- An AI delegate without the `read:ai_reviews` permission no longer sees an
+  error on AI Reviews. The screen no longer loads the decision history for
+  them and shows only the Pending inbox, without the Pending/Decisions picker.
+  Users with `read:ai_reviews` still see the decision history. This matches
+  Android (#283).
+
 ## [4.0.2] — 2026-12-05
 
 ### Fixed

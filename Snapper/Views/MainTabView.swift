@@ -44,6 +44,10 @@ struct MainTabView: View {
     /// the same scene.
     @SceneStorage("snapper.main-tab.selected") private var selectedTab: String = "home"
 
+    /// The process-wide order state machine; its banner and busy state
+    /// live in the shell so they outlive the Orders tab and its sheet.
+    private let submitter = OrderSubmitter.shared
+
     /// Tab IDs currently visible given the user's permissions —
     /// computed from the same gates the ``TabView`` body uses so
     /// the two cannot drift apart. Order matters: ``"home"`` is
@@ -148,6 +152,53 @@ struct MainTabView: View {
                     }
                     .tag("settings")
             }
+        }
+        .disabled(submitter.isBusy)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let order = submitter.unresolved {
+                UnresolvedOrderBanner(
+                    order: order,
+                    language: appState.locale.catalogLanguage,
+                    locale: appState.locale,
+                    canCheckOrders: Self.canCheckOrders(
+                        availableTabs: availableTabIDs,
+                        hasReadOrders: authService.hasPermission(.readOrders)
+                    ),
+                    now: Date(),
+                    onCheckOrders: {
+                        selectedTab = "orders"
+                        submitter.requestStatusCheck(wallet: order.wallet)
+                    },
+                    onRetry: { Task { await submitter.retry() } },
+                    onDismiss: { Task { await submitter.acknowledge() } },
+                    onCheckAgain: { Task { await submitter.activate() } }
+                )
+            }
+        }
+        .overlay {
+            /// While a Send, Retry or Dismiss runs, the shell takes no
+            /// taps: tabs, the wallet picker, the backend switch and
+            /// logout stay inert until the write-ahead settles.
+            if submitter.isBusy {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .ignoresSafeArea()
+                    .accessibilityHidden(true)
+            }
+        }
+        .modifier(SessionWalletScope(
+            identity: authService.isAuthenticated ? authService.currentUser?.publicId : nil,
+            appState: appState,
+            scoper: authService
+        ))
+        .task(id: submitter.currentSession()?.namespace) {
+            /// Recovery: read the slot of the backend and user that are
+            /// signed in now, on login, session restore and any change of
+            /// either.
+            await submitter.activate()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+            Task { await submitter.activate() }
         }
         .onAppear {
             /// Normalise the ``@SceneStorage``-restored selection
@@ -265,6 +316,11 @@ struct MainTabView: View {
         return nil
     }
 
+    /// Check Orders needs the Orders tab and ``read:orders``.
+    static func canCheckOrders(availableTabs: [String], hasReadOrders: Bool) -> Bool {
+        availableTabs.contains("orders") && hasReadOrders
+    }
+
     static func canShowAccounts(
         hasReadAccountState: Bool,
         canAccessAccountsResource: Bool
@@ -280,5 +336,25 @@ struct MainTabView_Previews: PreviewProvider {
             .environmentObject(AuthService.shared)
             .environmentObject(NavigationCoordinator.shared)
             .environment(AppState.shared)
+    }
+}
+
+/// Loads the wallet list and scopes the backend session to the selected
+/// wallet as soon as a signed-in session is established (login, session
+/// restore, a change of user), whatever tab is showing. Without it a
+/// cold relaunch straight onto Orders, which has no wallet picker, would
+/// leave no verified wallet: Retry would look parked and `+` would stay
+/// disabled until another tab with a picker was visited.
+struct SessionWalletScope: ViewModifier {
+    let identity: String?
+    let appState: AppState
+    let scoper: WalletScopeSelecting
+
+    func body(content: Content) -> some View {
+        content.task(id: identity) {
+            guard identity != nil else { return }
+            await WalletPickerViewModel(api: appState.apiClient, appState: appState)
+                .loadAndScope(using: scoper)
+        }
     }
 }
