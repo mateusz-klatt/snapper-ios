@@ -68,6 +68,7 @@ final class PositionsViewTests: XCTestCase {
             sourceVenueEventId: nil,
             positionCyclePublicId: positionCyclePublicId,
             walletPublicId: walletPublicId,
+            canProtect: nil,
             isDust: nil,
             quantityDecimals: nil,
             priceDecimals: priceDecimals
@@ -531,6 +532,7 @@ final class PositionsViewTests: XCTestCase {
             sourceVenueEventId: nil,
             positionCyclePublicId: nil,
             walletPublicId: "",
+            canProtect: nil,
             isDust: nil,
             quantityDecimals: nil,
             priceDecimals: nil

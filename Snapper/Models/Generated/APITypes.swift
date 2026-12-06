@@ -2584,6 +2584,7 @@ struct DelegateRead: Codable, Sendable {
     let createdAt: Date
     let isActive: Bool
     let caps: DelegateCapsBody
+    let tokenExpiresAt: Date?
 
     enum CodingKeys: String, CodingKey {
         case publicId = "public_id"
@@ -2593,6 +2594,7 @@ struct DelegateRead: Codable, Sendable {
         case createdAt = "created_at"
         case isActive = "is_active"
         case caps
+        case tokenExpiresAt = "token_expires_at"
     }
 }
 
@@ -4086,6 +4088,7 @@ struct OrderData: Codable, Sendable {
     let pairedGroupSize: Int?
     let pairedGroupIndex: Int?
     let pairedGroupPolicy: String?
+    let idempotencyKey: String?
 
     enum CodingKeys: String, CodingKey {
         case type
@@ -4121,6 +4124,7 @@ struct OrderData: Codable, Sendable {
         case pairedGroupSize = "paired_group_size"
         case pairedGroupIndex = "paired_group_index"
         case pairedGroupPolicy = "paired_group_policy"
+        case idempotencyKey = "idempotency_key"
     }
 }
 
@@ -4375,6 +4379,7 @@ struct PendingReviewSummaryItem: Codable, Sendable {
     let fanoutAfter: Date
     let instrument: String?
     let signalEnvelope: JsonObject?
+    let canDecide: Bool
 
     enum CodingKeys: String, CodingKey {
         case reviewPublicId = "review_public_id"
@@ -4386,6 +4391,7 @@ struct PendingReviewSummaryItem: Codable, Sendable {
         case fanoutAfter = "fanout_after"
         case instrument
         case signalEnvelope = "signal_envelope"
+        case canDecide = "can_decide"
     }
 }
 
@@ -5038,6 +5044,7 @@ struct PositionData: Codable, Sendable {
     let sourceVenueEventId: Int?
     let positionCyclePublicId: String?
     let walletPublicId: String?
+    let canProtect: Bool?
     let isDust: Bool?
     let quantityDecimals: Int?
     let priceDecimals: Int?
@@ -5064,6 +5071,7 @@ struct PositionData: Codable, Sendable {
         case sourceVenueEventId = "source_venue_event_id"
         case positionCyclePublicId = "position_cycle_public_id"
         case walletPublicId = "wallet_public_id"
+        case canProtect = "can_protect"
         case isDust = "is_dust"
         case quantityDecimals = "quantity_decimals"
         case priceDecimals = "price_decimals"
