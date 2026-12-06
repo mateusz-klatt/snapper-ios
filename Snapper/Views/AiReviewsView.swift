@@ -39,6 +39,13 @@ struct AiReviewsView: View {
     @State private var rationales: [String: String] = [:]
     @State private var rejectRequest: AiReviewRejectRequest?
 
+    /// Test seam: a hosting test injects a ViewModel wired to a mock API
+    /// and fixed permissions. Production passes nothing, and the view
+    /// builds its own ViewModel on first appearance.
+    init(viewModel: AiReviewsViewModel? = nil) {
+        _viewModel = State(initialValue: viewModel)
+    }
+
     var body: some View {
         Group {
             if let viewModel {
