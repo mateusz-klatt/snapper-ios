@@ -215,6 +215,153 @@ final class AuthServiceLoginRefreshTests: XCTestCase {
         XCTAssertTrue(authService.isAuthenticated)
     }
 
+    /// The picker scopes a stale saved wallet first and its 404
+    /// recovery is still in flight when the socket asks for a token. The
+    /// handshake joins that rotation and gets the token the hintless
+    /// retry recovered: no logout and no third refresh.
+    func testHandshakeJoiningPickerWalletRecoveryUsesRecoveredToken() async {
+        let gate = HeldRequestGate()
+        await loginWithStaleWalletRecovery(gate: gate) { request in
+            Self.refreshSuccess(for: request, wsToken: "recovered", activeWalletPublicId: nil)
+        }
+        let state = appState!
+        let auth = authService!
+        let scope = Task { @MainActor in await state.scopeAutomatically(to: "w-gone", using: auth) }
+        await waitUntil { gate.hasArrived }
+        let socket = FakeWebSocketTask()
+        let manager = makeManager(socket: socket)
+        manager.connect()
+        manager.handleRawMessage(Self.frame("auth_required"))
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        gate.open()
+        let scoped = await scope.value
+        await waitUntil { !Self.sentTokens(socket).isEmpty }
+
+        XCTAssertFalse(scoped, "The recovered session does not carry the rejected wallet.")
+        XCTAssertEqual(Self.sentTokens(socket), ["recovered"])
+        XCTAssertEqual(recorder.walletHints, ["w-gone", nil], "The joined handshake must not refresh a third time.")
+        XCTAssertNil(appState.selectedWalletPublicId)
+        XCTAssertTrue(authService.isAuthenticated, "A recovered session must not be logged out.")
+        if case .authFailed = manager.connectionState {
+            XCTFail("The handshake must not end in authFailed.")
+        }
+        manager.disconnect()
+    }
+
+    /// The same join when the hintless retry fails transiently: the
+    /// handshake reports ``WsTokenRefresh/unavailable`` (a reconnect),
+    /// never a rejection that would log out.
+    func testHandshakeJoiningPickerWalletRecoveryKeepsTransientFailure() async {
+        let handshake = await joinPickerWalletRecovery { _ in
+            MockURLProtocol.errorResponse(statusCode: 503, message: "unavailable")
+        }
+
+        XCTAssertEqual(handshake, .unavailable)
+        XCTAssertEqual(recorder.walletHints, ["w-gone", nil])
+        XCTAssertTrue(authService.isAuthenticated)
+    }
+
+    /// A genuine refusal of the hintless retry is still a rejection.
+    func testHandshakeJoiningPickerWalletRecoveryKeepsGenuineRejection() async {
+        let handshake = await joinPickerWalletRecovery { _ in
+            MockURLProtocol.errorResponse(statusCode: 401, message: "Refresh token revoked")
+        }
+
+        XCTAssertEqual(handshake, .rejected)
+        XCTAssertEqual(recorder.walletHints, ["w-gone", nil])
+    }
+
+    /// A token a wallet scope kept for the first handshake is not used
+    /// once it fails ``HandshakeTokenLifetime``.
+    func testExpiredPickerTokenIsNotUsedForTheFirstHandshake() async {
+        appState.selectedWalletPublicId = Self.walletId
+        await authService.login(username: "bob", password: "secret")
+        let recorder = recorder!
+        MockURLProtocol.requestHandler = { request in
+            let hint = recorder.recordRefresh(request)
+            return Self.refreshSuccess(
+                for: request,
+                wsToken: "ws-token-\(recorder.refreshCount)",
+                activeWalletPublicId: hint ?? Self.walletId,
+                expiresAt: Date(timeIntervalSinceNow: recorder.refreshCount == 1 ? 5 : 900)
+            )
+        }
+        _ = await appState.scopeAutomatically(to: Self.walletId, using: authService)
+
+        let handshake = await authService.handshakeWsToken(pinnedTo: authService.sessionPin())
+
+        XCTAssertEqual(handshake.tokenValue, "ws-token-2")
+        XCTAssertEqual(recorder.refreshCount, 2)
+    }
+
+    /// Changing the backend on the login screen drops a kept token.
+    func testInvalidatePendingRestoreClearsTheKeptToken() async {
+        appState.selectedWalletPublicId = Self.walletId
+        await authService.login(username: "bob", password: "secret")
+        _ = await appState.scopeAutomatically(to: Self.walletId, using: authService)
+        authService.invalidatePendingRestore()
+
+        let handshake = await authService.handshakeWsToken(pinnedTo: authService.sessionPin())
+
+        XCTAssertEqual(handshake.tokenValue, "ws-token-2")
+        XCTAssertEqual(recorder.refreshCount, 2)
+    }
+
+    /// A token kept for one login's first handshake is never seen by the
+    /// next login's handshake.
+    func testNewLoginNeverSeesThePreviousSessionsKeptToken() async {
+        appState.selectedWalletPublicId = Self.walletId
+        await authService.login(username: "bob", password: "secret")
+        _ = await appState.scopeAutomatically(to: Self.walletId, using: authService)
+        await authService.logout()
+        await authService.login(username: "bob", password: "secret")
+
+        let handshake = await authService.handshakeWsToken(pinnedTo: authService.sessionPin())
+
+        XCTAssertEqual(handshake.tokenValue, "ws-token-2")
+        XCTAssertEqual(recorder.walletHints, [Self.walletId, Self.walletId])
+    }
+
+    /// Log in with the stale saved wallet `w-gone`. Its hinted refresh is
+    /// held at ``gate`` and then refused with 404 "wallet not found"; the
+    /// hintless retry is answered by ``retry``.
+    private func loginWithStaleWalletRecovery(
+        gate: HeldRequestGate,
+        retry: @escaping @Sendable (URLRequest) -> (HTTPURLResponse, Data?)
+    ) async {
+        appState.selectedWalletPublicId = "w-gone"
+        await authService.login(username: "bob", password: "secret")
+        let recorder = recorder!
+        MockURLProtocol.requestHandler = { request in
+            if request.url?.path.hasSuffix(AppConfig.Endpoints.logout) == true {
+                return (Self.jsonResponse(for: request), nil)
+            }
+            guard recorder.recordRefresh(request) != nil else {
+                return retry(request)
+            }
+            gate.holdUntilOpen()
+            return MockURLProtocol.errorResponse(statusCode: 404, message: "wallet not found")
+        }
+    }
+
+    /// Run the picker's scope of the stale wallet and join it with the
+    /// first handshake while the 404 recovery is in flight.
+    private func joinPickerWalletRecovery(
+        retry: @escaping @Sendable (URLRequest) -> (HTTPURLResponse, Data?)
+    ) async -> WsTokenRefresh {
+        let gate = HeldRequestGate()
+        await loginWithStaleWalletRecovery(gate: gate, retry: retry)
+        let state = appState!
+        let auth = authService!
+        let scope = Task { @MainActor in await state.scopeAutomatically(to: "w-gone", using: auth) }
+        await waitUntil { gate.hasArrived }
+        let handshake = Task { @MainActor in await auth.handshakeWsToken(pinnedTo: auth.sessionPin()) }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        gate.open()
+        _ = await scope.value
+        return await handshake.value
+    }
+
     private func makeManager(socket: FakeWebSocketTask) -> WebSocketManager {
         WebSocketManager(
             authService: authService,
@@ -269,7 +416,8 @@ final class AuthServiceLoginRefreshTests: XCTestCase {
     nonisolated private static func refreshSuccess(
         for request: URLRequest,
         wsToken: String,
-        activeWalletPublicId: String?
+        activeWalletPublicId: String?,
+        expiresAt: Date = Date(timeIntervalSinceNow: 900)
     ) -> (HTTPURLResponse, Data?) {
         let json: [String: Any] = [
             "sequence_id": 1,
@@ -283,7 +431,7 @@ final class AuthServiceLoginRefreshTests: XCTestCase {
                 "session_id": "session-login",
                 "message": "Token refreshed",
                 "ws_token": wsToken,
-                "ws_token_exp": ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: 900)),
+                "ws_token_exp": ISO8601DateFormatter().string(from: expiresAt),
                 "csrf_token": "csrf",
                 "user": user(activeWalletPublicId: activeWalletPublicId)
             ]
@@ -365,5 +513,26 @@ private final class LoginRefreshRecorder: @unchecked Sendable {
             data.append(buffer, count: read)
         }
         return data
+    }
+}
+
+/// Holds one request on the URLProtocol thread until the test opens the
+/// gate, so a handshake can join the refresh while it is in flight.
+private final class HeldRequestGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private let gate = DispatchSemaphore(value: 0)
+    private var arrived = false
+
+    var hasArrived: Bool {
+        lock.withLock { arrived }
+    }
+
+    func holdUntilOpen() {
+        lock.withLock { arrived = true }
+        gate.wait()
+    }
+
+    func open() {
+        gate.signal()
     }
 }

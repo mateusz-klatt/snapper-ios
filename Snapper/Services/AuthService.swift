@@ -673,11 +673,24 @@ class AuthService: ObservableObject {
         /// instead of starting concurrent one-use refresh rotations. A
         /// superseded rotation ends the wait: its session is gone, so no
         /// new request may carry this caller's wallet hint.
+        ///
+        /// A rotation that rejected the requested wallet while this caller
+        /// waited (a 404 "wallet not found", recovered by the hintless
+        /// retry) ends the wait too, with that rotation's own result. The
+        /// wallet is never sent again, and turning the shared result into
+        /// ``RefreshAttempt/rejected`` would make a joined handshake log
+        /// out a session the retry has just recovered, or log out on a
+        /// transient retry failure. A recovered result does not carry the
+        /// wallet, so ``selectActiveWallet(_:)`` still reports false.
         while let existing = refreshTask {
             let fresh = await existing.value
             guard callerOwnsSession(pin) else { return .superseded }
             if case .superseded = fresh { return .superseded }
             if refreshResult(fresh.data, satisfies: payload) {
+                return fresh
+            }
+            if let requestedWalletId = payload?.activeWalletPublicId,
+               appStateProvider().rejectedWalletIds.contains(requestedWalletId) {
                 return fresh
             }
         }
