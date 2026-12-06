@@ -236,7 +236,8 @@ final class AiReviewsViewHostingTests: XCTestCase {
             deadline: baseTimestamp.addingTimeInterval(3600),
             fanoutAfter: baseTimestamp,
             instrument: "BTC/USD",
-            signalEnvelope: nil
+            signalEnvelope: nil,
+            canDecide: true
         )
     }
 }
