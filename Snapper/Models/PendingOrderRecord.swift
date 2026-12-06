@@ -28,23 +28,79 @@ struct PendingOrderNamespace: Hashable, Sendable {
         self.identity = identity
     }
 
-    /// The full base URL in one canonical spelling: scheme and host
-    /// lowercased (an IPv6 host in its canonical, bracketed form), the
-    /// scheme's default port dropped, the path kept with any trailing
-    /// slash stripped, and any query or fragment dropped. Two backends
-    /// on one origin with different paths therefore get different slots,
-    /// while ``https://HOST:443/api/`` and ``https://host/api`` share one.
-    /// Returns `nil` when ``baseURL`` has no origin.
+    /// The full base URL in one canonical spelling (RFC 3986 section
+    /// 6.2.2): scheme and host lowercased (an IPv6 host in its canonical,
+    /// bracketed form), the scheme's default port dropped, dot segments
+    /// removed, percent-encoded unreserved characters decoded and every
+    /// other percent-encoding upper-cased, the trailing slash stripped,
+    /// and any query or fragment dropped.
+    ///
+    /// Two backends on one origin with different paths get different
+    /// slots, while ``https://HOST:443/api/`` and ``https://host/%61pi``
+    /// share one with ``https://host/api``. The persisted create route
+    /// sends to exactly this string plus the endpoint (see
+    /// ``RequestTarget/bindsSession``), so the slot and the request can
+    /// never name two different spellings of the backend. Returns `nil`
+    /// when ``baseURL`` has no origin.
     static func normalizedBackend(_ baseURL: String) -> String? {
-        guard let url = URL(string: baseURL),
+        guard let url = URL(string: baseURL)?.standardized,
               let origin = SameOriginRedirectPolicy.Origin(url) else {
             return nil
         }
-        var path = url.path(percentEncoded: true)
+        var path = normalizedPercentEncoding(url.path(percentEncoded: true))
         while path.hasSuffix("/") {
             path.removeLast()
         }
         return origin.serialized + path
+    }
+
+    /// ``path`` with every ``%XX`` of an unreserved character (ALPHA,
+    /// DIGIT, ``-``, ``.``, ``_``, ``~``) decoded and every other
+    /// ``%XX`` upper-cased. A ``%`` not followed by two hex digits is
+    /// kept as is.
+    static func normalizedPercentEncoding(_ path: String) -> String {
+        let bytes = Array(path.utf8)
+        var output: [UInt8] = []
+        output.reserveCapacity(bytes.count)
+        var index = 0
+        while index < bytes.count {
+            guard bytes[index] == UInt8(ascii: "%"),
+                  index + 2 < bytes.count,
+                  let high = hexValue(bytes[index + 1]),
+                  let low = hexValue(bytes[index + 2]) else {
+                output.append(bytes[index])
+                index += 1
+                continue
+            }
+            let decoded = high << 4 | low
+            if isUnreserved(decoded) {
+                output.append(decoded)
+            } else {
+                output.append(contentsOf: Array(String(format: "%%%02X", decoded).utf8))
+            }
+            index += 3
+        }
+        return String(decoding: output, as: UTF8.self)
+    }
+
+    private static func hexValue(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case UInt8(ascii: "0")...UInt8(ascii: "9"): return byte - UInt8(ascii: "0")
+        case UInt8(ascii: "a")...UInt8(ascii: "f"): return byte - UInt8(ascii: "a") + 10
+        case UInt8(ascii: "A")...UInt8(ascii: "F"): return byte - UInt8(ascii: "A") + 10
+        default: return nil
+        }
+    }
+
+    private static func isUnreserved(_ byte: UInt8) -> Bool {
+        switch byte {
+        case UInt8(ascii: "A")...UInt8(ascii: "Z"), UInt8(ascii: "a")...UInt8(ascii: "z"),
+             UInt8(ascii: "0")...UInt8(ascii: "9"),
+             UInt8(ascii: "-"), UInt8(ascii: "."), UInt8(ascii: "_"), UInt8(ascii: "~"):
+            return true
+        default:
+            return false
+        }
     }
 
     /// ``backend|identity``, the string the file name and the binding

@@ -48,13 +48,21 @@ final class URLSessionPostResendProbeTests: XCTestCase {
     private func assertSentOnce(_ outcome: Outcome, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(outcome.posts, 1, "URLSession resent a POST behind the app's back.", file: file, line: line)
         XCTAssertEqual(outcome.connections, 1, "A second connection means a transparent retry.", file: file, line: line)
-        XCTAssertTrue(outcome.failed, "A dropped POST must fail the call, not succeed.", file: file, line: line)
+        XCTAssertEqual(
+            outcome.errorCode,
+            URLError.networkConnectionLost.rawValue,
+            "A dropped POST must fail with networkConnectionLost (-1005).",
+            file: file,
+            line: line
+        )
     }
 
     private struct Outcome {
         let posts: Int
         let connections: Int
-        let failed: Bool
+        /// The ``URLError`` code the call failed with; `nil` when it
+        /// succeeded or failed with another error type.
+        let errorCode: Int?
     }
 
     private func runFreshConnectionScenario(
@@ -68,9 +76,9 @@ final class URLSessionPostResendProbeTests: XCTestCase {
         let session = Self.makeSession()
         defer { session.invalidateAndCancel() }
 
-        let failed = await Self.post(session: session, port: port)
+        let errorCode = await Self.post(session: session, port: port)
 
-        return Self.outcome(server: server, failed: failed)
+        return Self.outcome(server: server, errorCode: errorCode)
     }
 
     private func runReusedConnectionScenario(
@@ -88,9 +96,9 @@ final class URLSessionPostResendProbeTests: XCTestCase {
         get.httpMethod = "GET"
         let (_, response) = try await session.sameOriginData(for: get)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
-        let failed = await Self.post(session: session, port: port)
+        let errorCode = await Self.post(session: session, port: port)
 
-        let outcome = Self.outcome(server: server, failed: failed)
+        let outcome = Self.outcome(server: server, errorCode: errorCode)
         XCTAssertEqual(
             server.requests.first { $0.method == "POST" }?.connection,
             server.requests.first { $0.method == "GET" }?.connection,
@@ -106,25 +114,28 @@ final class URLSessionPostResendProbeTests: XCTestCase {
         return URLSession(configuration: configuration)
     }
 
-    /// Send the probe POST and report whether the call failed.
-    private static func post(session: URLSession, port: UInt16) async -> Bool {
+    /// Send the probe POST and report the ``URLError`` code it failed
+    /// with.
+    private static func post(session: URLSession, port: UInt16) async -> Int? {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/orders")!)
         request.httpMethod = "POST"
         request.setValue(AppConfig.ContentType.json, forHTTPHeaderField: AppConfig.HTTPHeader.contentType)
         request.httpBody = body
         do {
             _ = try await session.sameOriginData(for: request)
-            return false
+            return nil
+        } catch let error as URLError {
+            return error.errorCode
         } catch {
-            return true
+            return nil
         }
     }
 
-    private static func outcome(server: KeepAliveLoopbackHTTPServer, failed: Bool) -> Outcome {
+    private static func outcome(server: KeepAliveLoopbackHTTPServer, errorCode: Int?) -> Outcome {
         Outcome(
             posts: server.requests.filter { $0.method == "POST" }.count,
             connections: server.connections,
-            failed: failed
+            errorCode: errorCode
         )
     }
 }

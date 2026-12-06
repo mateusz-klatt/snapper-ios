@@ -50,6 +50,10 @@ actor FakeAuthService: AuthRefreshing {
     /// Pins passed to ``logoutIfCurrent(_:)``.
     var logoutPins: [SessionPin] = []
 
+    func setCurrentPin(_ pin: SessionPin) {
+        currentPin = pin
+    }
+
     func setSessionIsCurrent(_ current: Bool) {
         sessionIsCurrent = current
     }

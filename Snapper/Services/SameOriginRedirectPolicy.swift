@@ -144,6 +144,16 @@ extension URLSession {
     /// ``RedirectRefused`` for any 3xx and for a final URL on another
     /// origin than ``request``.
     func authData(for request: URLRequest) async throws -> (Data, URLResponse) {
+        try await noRedirectData(for: request)
+    }
+
+    /// ``data(for:)`` that follows no redirect at all, same-origin
+    /// included. Used by auth calls and by the persisted create route,
+    /// where a same-origin 307/308 to another path could carry the body
+    /// to another backend with its own idempotency domain. Throws
+    /// ``RedirectRefused`` for any 3xx and for a final URL on another
+    /// origin than ``request``.
+    func noRedirectData(for request: URLRequest) async throws -> (Data, URLResponse) {
         let (data, response) = try await data(for: request, delegate: SameOriginRedirectPolicy.noRedirects)
         let isRedirect = (response as? HTTPURLResponse).map { (300..<400).contains($0.statusCode) } ?? false
         guard Self.isFromRequestedOrigin(response, request: request), !isRedirect else {

@@ -8,9 +8,14 @@ enum CreateAttempt: Sendable {
     case failure(CreateTransportFailure)
 }
 
+/// Thrown when a persisted create's expected session is no longer
+/// current as its first send is built: nothing was sent.
+struct CreateNotSent: Error {}
+
 /// Why a create call ended without a final response.
 enum CreateTransportFailure: Sendable, Equatable {
-    /// The request was never built (no valid URL), so nothing was sent.
+    /// Nothing was sent: the expected session is no longer current, its
+    /// backend is not the record's, or no valid URL could be built.
     case notSent
     /// The 401 recovery ended the session: the replay got a 401 too, or
     /// the refresh failed. ``logoutIfCurrent`` has already run.
@@ -30,7 +35,7 @@ enum CreateTransportFailure: Sendable, Equatable {
 
     init(_ error: Error) {
         switch error {
-        case APIError.invalidURL:
+        case APIError.invalidURL, is CreateNotSent:
             self = .notSent
         case APIError.httpError(401):
             self = .sessionExpired
@@ -53,8 +58,15 @@ enum CreateTransportFailure: Sendable, Equatable {
 /// ``{"detail": {"error_code": "idempotency_key_reused", "message": ...}}``,
 /// that ``ErrorResponse`` cannot decode; other routes send a string,
 /// which lands in ``message`` with no ``errorCode``.
+///
+/// ``error_code`` and ``message`` are decoded independently, so a
+/// malformed ``message`` can never hide a valid code. An ``error_code``
+/// that is present but not a string decodes as ``unreadableCode``: a
+/// code was sent, so it must not read as a bare 409.
 struct OrderErrorDetail: Decodable, Equatable, Sendable {
     static let idempotencyKeyReused = "idempotency_key_reused"
+    /// ``errorCode`` for an ``error_code`` member that is not a string.
+    static let unreadableCode = ""
 
     let errorCode: String?
     let message: String?
@@ -75,10 +87,13 @@ struct OrderErrorDetail: Decodable, Equatable, Sendable {
             return
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(
-            errorCode: try container.decodeIfPresent(String.self, forKey: .errorCode),
-            message: try container.decodeIfPresent(String.self, forKey: .message)
-        )
+        let code: String?
+        if container.contains(.errorCode), (try? container.decodeNil(forKey: .errorCode)) != true {
+            code = (try? container.decode(String.self, forKey: .errorCode)) ?? Self.unreadableCode
+        } else {
+            code = nil
+        }
+        self.init(errorCode: code, message: try? container.decodeIfPresent(String.self, forKey: .message))
     }
 
     private struct Envelope: Decodable {
@@ -99,9 +114,13 @@ enum CreateOutcome: Sendable {
     /// A 409 for the idempotency key: an earlier attempt with this key
     /// already created the order. Never shown as "Success".
     case alreadySubmitted
-    /// Definitely not created by this key: a first-attempt refusal, or
-    /// (with a nil status) a request that was never sent.
-    case rejected(statusCode: Int?, detail: OrderErrorDetail?)
+    /// Definitely not created: a first-attempt refusal.
+    case rejected(statusCode: Int, detail: OrderErrorDetail?)
+    /// A first attempt that sent nothing: the expected session or
+    /// backend was gone, or no URL could be built. The record stays as
+    /// it was, unsent, for the caller to park; it is not deleted,
+    /// because the user who reviewed it may not be the one signed in.
+    case notSent
     /// The order may or may not exist. The record is kept.
     case unknown
 }
@@ -125,9 +144,11 @@ enum CreateOrderClassifier {
     ///   4xx, including 403 and a caps refusal, is a definitive
     ///   rejection. Any other status (1xx, 3xx) is unknown.
     /// - A transport failure is unknown (a final 401 after the replay,
-    ///   a superseded or dropped replay, a refused redirect, a
-    ///   ``URLError``, a non-HTTP response), except a request that was
-    ///   never built, which is rejected on a first attempt.
+    ///   a superseded or dropped replay, any redirect, which the create
+    ///   route refuses outright, a ``URLError``, a non-HTTP response).
+    ///   A first attempt that sent nothing is ``notSent``; on a retry it
+    ///   is unknown, because an earlier attempt may have reached the
+    ///   backend.
     ///
     /// Why a first-attempt 403 or caps refusal may be final: the request
     /// carries its body exactly once. ``URLSessionPostResendProbeTests``
@@ -143,7 +164,7 @@ enum CreateOrderClassifier {
         case .response(let statusCode, let body):
             return classifyResponse(statusCode: statusCode, body: body, isRetry: isRetry)
         case .failure(.notSent):
-            return isRetry ? .unknown : .rejected(statusCode: nil, detail: nil)
+            return isRetry ? .unknown : .notSent
         case .failure:
             return .unknown
         }

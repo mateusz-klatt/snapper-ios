@@ -12,6 +12,7 @@ final class CreateOrderClassifierTests: XCTestCase {
         case created
         case alreadySubmitted
         case rejected
+        case notSent
         case unknown
     }
 
@@ -52,7 +53,11 @@ final class CreateOrderClassifierTests: XCTestCase {
         Row(name: "CancellationError", attempt: .failure(.superseded), first: .unknown, retry: .unknown),
         Row(name: "RedirectRefused", attempt: .failure(.redirectRefused), first: .unknown, retry: .unknown),
         Row(name: "other error", attempt: .failure(.other), first: .unknown, retry: .unknown),
-        Row(name: "never sent", attempt: .failure(.notSent), first: .rejected, retry: .unknown),
+        Row(name: "never sent", attempt: .failure(.notSent), first: .notSent, retry: .unknown),
+        Row(name: "409 other code, malformed message", attempt: response(409, #"{"detail":{"error_code":"plan_conflict","message":42}}"#), first: .rejected, retry: .unknown),
+        Row(name: "409 non-string code", attempt: response(409, #"{"detail":{"error_code":42,"message":"x"}}"#), first: .rejected, retry: .unknown),
+        Row(name: "409 null code", attempt: response(409, #"{"detail":{"error_code":null,"message":"x"}}"#), first: .alreadySubmitted, retry: .alreadySubmitted),
+        Row(name: "409 reused, malformed message", attempt: response(409, #"{"detail":{"error_code":"idempotency_key_reused","message":[1]}}"#), first: .alreadySubmitted, retry: .alreadySubmitted),
     ]
 
     func testClassificationTable() {
@@ -91,12 +96,26 @@ final class CreateOrderClassifierTests: XCTestCase {
         )
         XCTAssertEqual(OrderErrorDetail.decode(Data(#"{"detail":"Plain"}"#.utf8)), OrderErrorDetail(errorCode: nil, message: "Plain"))
         XCTAssertNil(OrderErrorDetail.decode(Data(#"{"detail":42}"#.utf8)))
+        XCTAssertEqual(
+            OrderErrorDetail.decode(Data(#"{"detail":{"error_code":"plan_conflict","message":42}}"#.utf8)),
+            OrderErrorDetail(errorCode: "plan_conflict", message: nil),
+            "A malformed message must not hide the code."
+        )
+        XCTAssertEqual(
+            OrderErrorDetail.decode(Data(#"{"detail":{"error_code":42}}"#.utf8)),
+            OrderErrorDetail(errorCode: OrderErrorDetail.unreadableCode, message: nil)
+        )
+        XCTAssertEqual(
+            OrderErrorDetail.decode(Data(#"{"detail":{"error_code":null,"message":"m"}}"#.utf8)),
+            OrderErrorDetail(errorCode: nil, message: "m")
+        )
         XCTAssertNil(OrderErrorDetail.decode(Data("not json".utf8)))
         XCTAssertNil(OrderErrorDetail.decode(Data()))
     }
 
     func testTransportFailureMapping() {
         XCTAssertEqual(CreateTransportFailure(APIError.invalidURL), .notSent)
+        XCTAssertEqual(CreateTransportFailure(CreateNotSent()), .notSent)
         XCTAssertEqual(CreateTransportFailure(APIError.httpError(401)), .sessionExpired)
         XCTAssertEqual(CreateTransportFailure(APIError.httpError(500)), .other)
         XCTAssertEqual(CreateTransportFailure(CancellationError()), .superseded)
@@ -111,6 +130,7 @@ final class CreateOrderClassifierTests: XCTestCase {
         case .created: return .created
         case .alreadySubmitted: return .alreadySubmitted
         case .rejected: return .rejected
+        case .notSent: return .notSent
         case .unknown: return .unknown
         }
     }

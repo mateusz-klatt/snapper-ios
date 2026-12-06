@@ -43,23 +43,42 @@ struct RequestTarget: Sendable {
     /// The client's own base URL. Only conformers that do not pin a
     /// backend use it; ``AuthService`` always uses the pin's backend.
     let clientBaseURL: @Sendable () -> String
+    /// When `true` the context is bound tighter, for the persisted
+    /// create route: the URL is built on
+    /// ``PendingOrderNamespace/normalizedBackend(_:)`` of the base URL,
+    /// the same string the pending-order slot is keyed on, and the
+    /// request's ``Cookie`` header is captured in the same step as the
+    /// pin, so the request carries that session's credentials even if
+    /// the jar changes before it is sent.
+    var bindsSession = false
 }
 
 /// A REST request's session snapshot; see
 /// ``AuthRefreshing/requestContext(for:)``. Cookies are not part of
-/// it: URLSession attaches and stores them for REST requests.
+/// it unless the target ``RequestTarget/bindsSession``: otherwise
+/// URLSession attaches and stores them for REST requests.
 struct RequestContext: Sendable {
     let pin: SessionPin
     let url: URL?
     let csrfToken: String?
+    /// The ``Cookie`` header captured with the pin, for a target that
+    /// ``RequestTarget/bindsSession``; `nil` otherwise or when the jar
+    /// holds no cookie for ``url``.
+    let cookieHeader: String?
 
     init(pin: SessionPin, baseURL: String, target: RequestTarget) {
         self.pin = pin
-        let url = URL(string: "\(baseURL)\(target.endpoint)")
+        let base = target.bindsSession ? PendingOrderNamespace.normalizedBackend(baseURL) : baseURL
+        let url = base.flatMap { URL(string: "\($0)\(target.endpoint)") }
         self.url = url
         csrfToken = url.flatMap {
             APIClient.csrfToken(for: $0, method: target.method, cookieStorage: target.cookieStorage)
         }
+        guard target.bindsSession, let url, let cookies = target.cookieStorage?.cookies(for: url), !cookies.isEmpty else {
+            cookieHeader = nil
+            return
+        }
+        cookieHeader = HTTPCookie.requestHeaderFields(with: cookies)["Cookie"]
     }
 }
 

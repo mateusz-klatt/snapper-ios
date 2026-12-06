@@ -25,7 +25,10 @@ final class PendingOrderStoreTests: XCTestCase {
         let reserved = try await store.reserveIfEmpty(record)
         let slot = try await PendingOrderStore(root: root).load(PendingOrderFixture.namespace)
 
-        XCTAssertTrue(reserved)
+        XCTAssertEqual(reserved?.wire, record.wire)
+        XCTAssertEqual(reserved?.idempotencyKey, "key-1")
+        XCTAssertEqual(reserved?.namespace, PendingOrderFixture.namespace)
+        XCTAssertEqual(reserved?.isRetry, false)
         XCTAssertEqual(slot, .record(record), "A fresh store instance must read back the same record.")
         guard case .record(let loaded) = slot else { return }
         XCTAssertEqual(loaded.verifiedWire, PendingOrderFixture.wire(), "The wire bytes must round-trip exactly.")
@@ -47,7 +50,7 @@ final class PendingOrderStoreTests: XCTestCase {
         let second = try await store.reserveIfEmpty(PendingOrderFixture.record(key: "key-2"))
         let slot = try await store.load(PendingOrderFixture.namespace)
 
-        XCTAssertFalse(second)
+        XCTAssertNil(second)
         XCTAssertEqual(slot, .record(first), "The first intent must survive a second reserve.")
     }
 
@@ -57,7 +60,7 @@ final class PendingOrderStoreTests: XCTestCase {
 
         let reserved = try await store.reserveIfEmpty(PendingOrderFixture.record())
 
-        XCTAssertFalse(reserved)
+        XCTAssertNil(reserved)
         let slot = try await store.load(PendingOrderFixture.namespace)
         XCTAssertEqual(slot, .unreadable)
     }
@@ -68,7 +71,7 @@ final class PendingOrderStoreTests: XCTestCase {
         let results = try await withThrowingTaskGroup(of: Bool.self) { group in
             for index in 0..<8 {
                 group.addTask {
-                    try await store.reserveIfEmpty(PendingOrderFixture.record(key: "key-\(index)"))
+                    try await store.reserveIfEmpty(PendingOrderFixture.record(key: "key-\(index)")) != nil
                 }
             }
             var collected: [Bool] = []
@@ -309,6 +312,24 @@ final class PendingOrderStoreTests: XCTestCase {
         XCTAssertNil(PendingOrderNamespace(baseURL: "/relative/only", identity: "u"))
     }
 
+    /// RFC 3986 section 6.2.2: unreserved characters are decoded, other
+    /// percent-encodings only upper-cased, and a stray ``%`` is kept.
+    func testPercentEncodingNormalization() {
+        XCTAssertEqual(PendingOrderNamespace.normalizedPercentEncoding("/team%2Da/%7euser"), "/team-a/~user")
+        XCTAssertEqual(PendingOrderNamespace.normalizedPercentEncoding("/a%2fb%3a"), "/a%2Fb%3A")
+        XCTAssertEqual(PendingOrderNamespace.normalizedPercentEncoding("/100%/x%4"), "/100%/x%4")
+        XCTAssertEqual(PendingOrderNamespace.normalizedPercentEncoding("/%zz%41%30%5F%2E"), "/%zzA0_.")
+        XCTAssertEqual(
+            PendingOrderNamespace.normalizedBackend("https://backend.example/team%2Da"),
+            PendingOrderNamespace.normalizedBackend("https://backend.example/team-a")
+        )
+        XCTAssertNotEqual(
+            PendingOrderNamespace.normalizedBackend("https://backend.example/a%2Fb"),
+            PendingOrderNamespace.normalizedBackend("https://backend.example/a/b"),
+            "An encoded slash is reserved and stays distinct."
+        )
+    }
+
     func testTwoBackendsOnOneOriginGetDifferentSlots() async throws {
         let first = try XCTUnwrap(PendingOrderNamespace(baseURL: "https://backend.example/team-a", identity: "u"))
         let second = try XCTUnwrap(PendingOrderNamespace(baseURL: "https://backend.example/team-b", identity: "u"))
@@ -326,7 +347,7 @@ final class PendingOrderStoreTests: XCTestCase {
             PendingOrderFiles.binding(namespace: first, record: firstRecord),
             PendingOrderFiles.binding(namespace: second, record: secondRecord)
         )
-        XCTAssertTrue(secondReserved, "Another path on the same origin is another backend with its own slot.")
+        XCTAssertNotNil(secondReserved, "Another path on the same origin is another backend with its own slot.")
         XCTAssertEqual(firstSlot, .record(firstRecord))
         XCTAssertEqual(secondSlot, .record(secondRecord))
     }
@@ -340,6 +361,10 @@ final class PendingOrderStoreTests: XCTestCase {
             "HTTPS://backend.example:443/api",
             "https://backend.example/api/",
             "https://Backend.Example:443/api/",
+            "https://backend.example/%61pi",
+            "https://backend.example/a%70i/",
+            "https://backend.example/x/../api",
+            "https://backend.example/./api",
         ]
 
         for spelling in spellings {
@@ -409,7 +434,13 @@ final class PendingOrderStoreTests: XCTestCase {
         _ = try await store.delete(PendingOrderFixture.namespace, key: "key-1")
 
         let calls = syncer.calls
-        XCTAssertEqual(calls.map(\.target), [.file, .orders, .root, .file, .orders, .root, .orders])
+        XCTAssertEqual(
+            calls.map(\.target),
+            [.root, .root, .file, .orders, .root, .file, .orders, .root, .orders],
+            "The first write also syncs the parents of the directories it created."
+        )
+        XCTAssertEqual(calls[0].path, root.deletingLastPathComponent().standardizedFileURL.path)
+        XCTAssertEqual(calls[1].path, root.standardizedFileURL.path)
         XCTAssertTrue(calls.filter { $0.target == .file }.allSatisfy { $0.path.hasPrefix(orders + "/.") })
         XCTAssertTrue(calls.allSatisfy { !$0.onMainThread }, "Store I/O must never run on the main thread.")
     }
@@ -440,6 +471,105 @@ final class PendingOrderStoreTests: XCTestCase {
             }
             try? FileManager.default.removeItem(at: root)
         }
+    }
+
+    /// A directory sync that fails after the rename leaves the record
+    /// visible and the slot occupied, but nothing may send it until a
+    /// rearm rewrites it durably.
+    func testARecordLeftByAFailedDirectorySyncNeedsADurableRearmBeforeSending() async throws {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("orders"), withIntermediateDirectories: true)
+        let failing = PendingOrderStore(root: root, syncer: RecordingSyncer(failing: .orders))
+        let record = PendingOrderFixture.record()
+        do {
+            _ = try await failing.reserveIfEmpty(record)
+            XCTFail("The reserve must report the failed directory sync.")
+        } catch {
+            XCTAssertEqual(error as? PendingOrderStoreError, .syncFailed(errno: EIO))
+        }
+        let store = PendingOrderStore(root: root)
+
+        let visible = try await store.load(PendingOrderFixture.namespace)
+        let secondReserve = try await store.reserveIfEmpty(PendingOrderFixture.record(key: "key-2"))
+        let failedRearm = try? await failing.rearm(PendingOrderFixture.namespace, key: "key-1")
+        let rearmed = try await store.rearm(PendingOrderFixture.namespace, key: "key-1")
+        let after = try await store.load(PendingOrderFixture.namespace)
+
+        XCTAssertEqual(visible, .record(record))
+        XCTAssertNil(secondReserve, "The occupied slot must refuse a fresh reserve.")
+        XCTAssertNil(failedRearm, "A rearm whose directory sync fails yields no permission to send.")
+        XCTAssertEqual(rearmed?.wire, record.wire)
+        XCTAssertEqual(rearmed?.isRetry, true)
+        guard case .record(let rewritten) = after else {
+            return XCTFail("Expected a record, got \(after).")
+        }
+        XCTAssertEqual(rewritten.phase, .sending)
+        XCTAssertEqual(rewritten.attempts, 2, "Each rearm, including the one whose sync failed, counts an attempt.")
+    }
+
+    func testRearmRefusesAnotherKeyAnEmptySlotAndAnAlreadySubmittedRecord() async throws {
+        let store = PendingOrderStore(root: root)
+        let emptyRearm = try await store.rearm(PendingOrderFixture.namespace, key: "key-1")
+        var record = PendingOrderFixture.record()
+        _ = try await store.reserveIfEmpty(record)
+        let otherKey = try await store.rearm(PendingOrderFixture.namespace, key: "key-2")
+        record.alreadySubmitted = true
+        _ = try await store.replace(record)
+        let submitted = try await store.rearm(PendingOrderFixture.namespace, key: "key-1")
+        let slot = try await store.load(PendingOrderFixture.namespace)
+
+        XCTAssertNil(emptyRearm)
+        XCTAssertNil(otherKey)
+        XCTAssertNil(submitted, "An already submitted record is never sent again.")
+        XCTAssertEqual(slot, .record(record))
+    }
+
+    func testCreatingDeepDirectoriesSyncsEveryNewParent() async throws {
+        let deep = root.appendingPathComponent("a/b", isDirectory: true)
+        let syncer = RecordingSyncer()
+        let store = PendingOrderStore(root: deep, syncer: syncer)
+
+        _ = try await store.reserveIfEmpty(PendingOrderFixture.record())
+
+        let parents = Array(syncer.calls.prefix(4).map(\.path))
+        XCTAssertEqual(parents, [
+            root.deletingLastPathComponent().standardizedFileURL.path,
+            root.standardizedFileURL.path,
+            root.appendingPathComponent("a").standardizedFileURL.path,
+            deep.standardizedFileURL.path,
+        ])
+    }
+
+    func testDuplicateKeysInTheWireAreRefused() async throws {
+        let store = PendingOrderStore(root: root)
+        let duplicates = [
+            #"{"payload":{"wallet_public_id":"wallet-1","wallet_public_id":"wallet-2","idempotency_key":"key-1"}}"#,
+            #"{"payload":{"wallet_public_id":"wallet-1","idempotency_key":"key-1","idempotency_key":"key-2"}}"#,
+            #"{"payload":{"wallet_public_id":"wallet-1","idempotency_key":"key-1"},"payload":{"wallet_public_id":"wallet-2","idempotency_key":"key-1"}}"#,
+            #"{"payload":{"wallet_public_id":"wallet-1","wallet_public_id":"wallet-2","idempotency_key":"key-1"}}"#,
+        ]
+
+        for wire in duplicates {
+            do {
+                _ = try await store.reserveIfEmpty(PendingOrderFixture.record(wire: Data(wire.utf8)))
+                XCTFail("A wire with a duplicate key must be refused: \(wire)")
+            } catch {
+                XCTAssertEqual(error as? PendingOrderStoreError, .invalidRecord, wire)
+            }
+        }
+    }
+
+    func testDuplicateKeysInTheSlotFileMakeItUnreadable() async throws {
+        let store = PendingOrderStore(root: root)
+        _ = try await store.reserveIfEmpty(PendingOrderFixture.record())
+        let url = slotURL(PendingOrderFixture.namespace)
+        var text = try String(contentsOf: url, encoding: .utf8)
+        text = text.replacingOccurrences(of: #""wallet":"wallet-1""#, with: #""wallet":"wallet-1","wallet":"wallet-2""#)
+        try Data(text.utf8).write(to: url)
+
+        let slot = try await store.load(PendingOrderFixture.namespace)
+
+        XCTAssertTrue(text.contains(#""wallet":"wallet-2""#))
+        XCTAssertEqual(slot, .unreadable)
     }
 
     func testAFailingDeleteSyncThrows() async throws {
@@ -518,46 +648,20 @@ final class PendingOrderStoreTests: XCTestCase {
     }
 }
 
-/// ``F_FULLFSYNC`` falls back to ``fsync`` only where the file system
-/// refuses it.
+/// ``F_FULLFSYNC`` fails closed: no plain-``fsync`` fallback, because
+/// only a full sync survives power loss.
 final class FullFsyncSyncerTests: XCTestCase {
 
-    func testFullSyncSuccessSkipsTheFallback() throws {
-        let plain = SyncCallCounter()
-        let syncer = FullFsyncSyncer(fullSync: { _ in 0 }, plainSync: { _ in plain.increment(); return 0 })
-
-        try syncer.sync(descriptor: 3, path: "/x")
-
-        XCTAssertEqual(plain.count, 0)
+    func testFullSyncSuccessPasses() throws {
+        try FullFsyncSyncer(fullSync: { _ in 0 }).sync(descriptor: 3, path: "/x")
     }
 
-    func testUnsupportedFullSyncFallsBackToFsync() throws {
-        for refusal in [ENOTSUP, EINVAL] {
-            let plain = SyncCallCounter()
-            let syncer = FullFsyncSyncer(fullSync: { _ in refusal }, plainSync: { _ in plain.increment(); return 0 })
-
-            try syncer.sync(descriptor: 3, path: "/x")
-
-            XCTAssertEqual(plain.count, 1)
+    func testUnsupportedFullSyncFailsClosed() {
+        for refusal in [ENOTSUP, EINVAL, EIO] {
+            XCTAssertThrowsError(try FullFsyncSyncer(fullSync: { _ in refusal }).sync(descriptor: 3, path: "/x")) { error in
+                XCTAssertEqual(error as? PendingOrderStoreError, .syncFailed(errno: refusal))
+            }
         }
-    }
-
-    func testAFailingFallbackThrows() {
-        let syncer = FullFsyncSyncer(fullSync: { _ in ENOTSUP }, plainSync: { _ in EIO })
-
-        XCTAssertThrowsError(try syncer.sync(descriptor: 3, path: "/x")) { error in
-            XCTAssertEqual(error as? PendingOrderStoreError, .syncFailed(errno: EIO))
-        }
-    }
-
-    func testAnyOtherFullSyncErrorThrowsWithoutFallback() {
-        let plain = SyncCallCounter()
-        let syncer = FullFsyncSyncer(fullSync: { _ in EIO }, plainSync: { _ in plain.increment(); return 0 })
-
-        XCTAssertThrowsError(try syncer.sync(descriptor: 3, path: "/x")) { error in
-            XCTAssertEqual(error as? PendingOrderStoreError, .syncFailed(errno: EIO))
-        }
-        XCTAssertEqual(plain.count, 0)
     }
 
     func testTheDefaultSyncerSyncsARealFile() throws {
@@ -634,19 +738,5 @@ private final class PathRecorder: @unchecked Sendable {
 
     func append(_ path: String) {
         lock.withLock { stored.append(path) }
-    }
-}
-
-/// Thread-safe call counter for sync closures.
-private final class SyncCallCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = 0
-
-    var count: Int {
-        lock.withLock { value }
-    }
-
-    func increment() {
-        lock.withLock { value += 1 }
     }
 }

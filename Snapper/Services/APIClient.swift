@@ -115,63 +115,28 @@ final class APIClient: Sendable, APIClientProtocol {
     /// 401s are produced by the auth dependency BEFORE any handler body
     /// runs — has a single implementation.
     ///
-    /// ``rawBody`` is sent as-is, with no encoder, and wins over
-    /// ``body``. The replay forwards the same value, so a raw body
-    /// goes out byte-identical on the first send and on the replay.
+    /// ``bound`` marks the persisted create route: the first send is
+    /// built only while ``BoundCreate/pin`` is current (else
+    /// ``CreateNotSent`` and nothing is sent), the URL is the normalized
+    /// backend the slot is keyed on, the ``Cookie`` header is the one
+    /// captured with the pin, the body is the stored wire with no
+    /// encoder, and no redirect is followed. The replay forwards the same
+    /// ``bound``, so it goes out byte-identical under the same binding.
     private func transport(
         endpoint: String,
         method: String,
         body: Encodable?,
-        rawBody: Data? = nil,
+        bound: BoundCreate? = nil,
         replayOf pin: SessionPin? = nil
     ) async throws -> (data: Data, statusCode: Int) {
-        /// The session is pinned before anything is built: one auth
-        /// call returns the pin together with the URL and CSRF token, so
-        /// no session change can slip in between them. A replay carries
-        /// the original request's pin and is built only while that pin
-        /// is still current. Cookies stay with URLSession's automatic
-        /// handling, from the same jar the CSRF token is read from.
-        let target = RequestTarget(
-            endpoint: endpoint,
-            method: method,
-            cookieStorage: session.configuration.httpCookieStorage,
-            clientBaseURL: apiBaseURLProvider
-        )
-        let context: RequestContext
-        if let pin {
-            guard let replay = await authService.replayContext(for: target, ifCurrent: pin) else {
-                throw CancellationError()
-            }
-            context = replay
-        } else {
-            context = await authService.requestContext(for: target)
-        }
+        let context = try await requestContext(endpoint: endpoint, method: method, bound: bound, replayOf: pin)
         guard let url = context.url else {
             throw APIError.invalidURL
         }
-
-        var request = URLRequest(url: url)
-        request.httpMethod = method
-        request.setValue(AppConfig.ContentType.json, forHTTPHeaderField: AppConfig.HTTPHeader.contentType)
-        if let csrfToken = context.csrfToken {
-            request.setValue(csrfToken, forHTTPHeaderField: AppConfig.HTTPHeader.xCSRFToken)
-        }
-
-        if let rawBody {
-            request.httpBody = rawBody
-        } else if let body = body {
-            let encoder = JSONEncoder()
-            encoder.keyEncodingStrategy = .convertToSnakeCase
-            /// ISO-8601 mirrors the response decoders used by the
-            /// callers; Codable Date fields (e.g.
-            /// DeviceAlertPrefBody.mute_until) would otherwise serialize
-            /// as numeric Unix timestamps and decode to a wrong instant
-            /// on the backend.
-            encoder.dateEncodingStrategy = .iso8601
-            request.httpBody = try encoder.encode(body)
-        }
-
-        let (data, response) = try await session.sameOriginData(for: request)
+        let request = try Self.makeRequest(url: url, method: method, context: context, body: body, bound: bound)
+        let (data, response) = bound == nil
+            ? try await session.sameOriginData(for: request)
+            : try await session.noRedirectData(for: request)
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.invalidResponse
@@ -206,7 +171,7 @@ final class APIClient: Sendable, APIClientProtocol {
                     endpoint: endpoint,
                     method: method,
                     body: body,
-                    rawBody: rawBody,
+                    bound: bound,
                     replayOf: context.pin
                 )
             case .redirectRefused:
@@ -221,6 +186,81 @@ final class APIClient: Sendable, APIClientProtocol {
         }
 
         return (data, httpResponse.statusCode)
+    }
+
+    /// The persisted create's binding; see ``transport``.
+    private struct BoundCreate: Sendable {
+        let pin: SessionPin
+        let wire: Data
+    }
+
+    /// The session is pinned before anything is built: one auth call
+    /// returns the pin together with the URL and CSRF token (and, for a
+    /// bound create, the Cookie header), so no session change can slip
+    /// in between them. A replay carries the original request's pin and
+    /// is built only while that pin is still current; so is a bound
+    /// create's first send, with its expected pin. Other calls leave
+    /// cookies to URLSession's automatic handling, from the same jar the
+    /// CSRF token is read from.
+    private func requestContext(
+        endpoint: String,
+        method: String,
+        bound: BoundCreate?,
+        replayOf pin: SessionPin?
+    ) async throws -> RequestContext {
+        var target = RequestTarget(
+            endpoint: endpoint,
+            method: method,
+            cookieStorage: session.configuration.httpCookieStorage,
+            clientBaseURL: apiBaseURLProvider
+        )
+        target.bindsSession = bound != nil
+        if let pin {
+            guard let replay = await authService.replayContext(for: target, ifCurrent: pin) else {
+                throw CancellationError()
+            }
+            return replay
+        }
+        if let bound {
+            guard let pinned = await authService.replayContext(for: target, ifCurrent: bound.pin) else {
+                throw CreateNotSent()
+            }
+            return pinned
+        }
+        return await authService.requestContext(for: target)
+    }
+
+    private static func makeRequest(
+        url: URL,
+        method: String,
+        context: RequestContext,
+        body: Encodable?,
+        bound: BoundCreate?
+    ) throws -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue(AppConfig.ContentType.json, forHTTPHeaderField: AppConfig.HTTPHeader.contentType)
+        if let csrfToken = context.csrfToken {
+            request.setValue(csrfToken, forHTTPHeaderField: AppConfig.HTTPHeader.xCSRFToken)
+        }
+        if let bound {
+            request.httpShouldHandleCookies = false
+            if let cookieHeader = context.cookieHeader {
+                request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+            }
+            request.httpBody = bound.wire
+        } else if let body = body {
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            /// ISO-8601 mirrors the response decoders used by the
+            /// callers; Codable Date fields (e.g.
+            /// DeviceAlertPrefBody.mute_until) would otherwise serialize
+            /// as numeric Unix timestamps and decode to a wrong instant
+            /// on the backend.
+            encoder.dateEncodingStrategy = .iso8601
+            request.httpBody = try encoder.encode(body)
+        }
+        return request
     }
 
     /// Map a non-2xx response to the typed error the ViewModels surface.
@@ -565,23 +605,32 @@ final class APIClient: Sendable, APIClientProtocol {
         )
     }
 
-    /// Send the exact create-order body ``wire`` to ``POST /api/orders``
-    /// and report what came back without interpreting it; see
+    /// Send a durably persisted create to ``POST /api/orders`` and
+    /// report what came back without interpreting it; see
     /// ``CreateOrderClassifier/classifyCreate(_:isRetry:)``.
     ///
-    /// ``wire`` is the persisted envelope from ``PendingOrderStore``. It
-    /// goes out unchanged, with the same session pin, CSRF and redirect
-    /// policy as every other call, and the 401 replay forwards the SAME
-    /// bytes, so the backend sees one idempotency key in one body
-    /// however often the intent is sent. ``createOrder(command:)`` stays
-    /// for the paths that do not persist an intent yet.
-    func createOrder(wire: Data) async -> CreateAttempt {
+    /// ``create`` comes only from ``PendingOrderStore``, after a durable
+    /// write. ``pin`` is the session the record was reserved under:
+    /// nothing is sent (``CreateTransportFailure/notSent``) unless its
+    /// backend normalizes to the record's namespace and it is still the
+    /// current session when the request is built, so an account or
+    /// backend switch after the reserve can never carry the order out
+    /// under another session's credentials. The request goes to the
+    /// normalized backend the slot is keyed on, with the Cookie header
+    /// captured together with the pin, the stored bytes as its body and
+    /// no redirect followed; the 401 replay forwards the same bytes
+    /// under the same binding. ``createOrder(command:)`` stays for the
+    /// paths that do not persist an intent yet.
+    func createOrder(_ create: DurableCreate, pin: SessionPin) async -> CreateAttempt {
+        guard PendingOrderNamespace.normalizedBackend(pin.baseURL) == create.namespace.backend else {
+            return .failure(.notSent)
+        }
         do {
             let (data, statusCode) = try await transport(
                 endpoint: AppConfig.Endpoints.orders,
                 method: "POST",
                 body: nil,
-                rawBody: wire
+                bound: BoundCreate(pin: pin, wire: create.wire)
             )
             return .response(statusCode: statusCode, body: data)
         } catch {
