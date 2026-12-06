@@ -36,8 +36,9 @@ enum AiReviewDecision {
     }
 }
 
-/// The two feeds the AI-reviews screen can show. Only a delegate session
-/// sees the segmented control; everyone else gets ``decisions`` alone.
+/// The two feeds the AI-reviews screen can show. Each is shown only to a
+/// session that can load it (``AiReviewsViewModel/segments(showsPendingInbox:canReadAudit:)``);
+/// the segmented control appears only when both are available.
 enum AiReviewsSegment: String, CaseIterable, Identifiable, Sendable {
     case pending
     case decisions
@@ -97,9 +98,12 @@ enum AiReviewDecisionOutcome: String, Equatable, Sendable {
 
 /// ViewModel for ``AiReviewsView`` — two feeds behind one screen.
 ///
-/// **Decisions** (every session that can open the screen): the read-only
+/// **Decisions** (sessions holding `read:ai_reviews` in their server
+/// effective permissions, never inferred from the role): the read-only
 /// audit list from ``APIClientProtocol/fetchAiReviews``
-/// (`GET /api/ai-reviews`, gated by `read:ai_reviews`). **Not**
+/// (`GET /api/ai-reviews`, gated by `read:ai_reviews`). A session without
+/// that permission never requests it, so a pure delegate does not see a
+/// 403 in place of the history it was never granted. **Not**
 /// client-side wallet-scoped: the backend scopes results server-side, so
 /// filtering by the local wallet selection could wrongly hide rows.
 ///
@@ -118,9 +122,9 @@ enum AiReviewDecisionOutcome: String, Equatable, Sendable {
 /// fetch bodies ever commit concurrently, so a stale response can never
 /// overwrite a fresh one, and the ``decision_ack`` WebSocket pulse that
 /// follows the user's own write reconciles instead of racing it. The
-/// pending feed is fetched only in delegate mode; the audit feed always,
-/// and the two commit independently so one failing does not blank the
-/// other.
+/// pending feed is fetched only in delegate mode, the audit feed only
+/// with `read:ai_reviews`, and the two commit independently so one
+/// failing does not blank the other.
 ///
 /// Decisions re-resolve the delegate identity AND the submit permission
 /// AT EXECUTION TIME (never trusting the render-time snapshot), abort
@@ -194,6 +198,7 @@ final class AiReviewsViewModel {
     private let delegatePublicId: @MainActor () -> String?
     private let canReadSignals: @MainActor () -> Bool
     private let canSubmitDecision: @MainActor () -> Bool
+    private let canReadAudit: @MainActor () -> Bool
 
     private let logger = AppLogger.make(category: "AiReviewsViewModel")
 
@@ -202,13 +207,15 @@ final class AiReviewsViewModel {
         appState: AppState = .shared,
         delegatePublicId: @escaping @MainActor () -> String? = { AuthService.shared.currentUser?.delegatePublicId },
         canReadSignals: @escaping @MainActor () -> Bool = { AuthService.shared.hasPermission(.readSignals) },
-        canSubmitDecision: @escaping @MainActor () -> Bool = { AuthService.shared.hasPermission(.submitAiReviewDecision) }
+        canSubmitDecision: @escaping @MainActor () -> Bool = { AuthService.shared.hasPermission(.submitAiReviewDecision) },
+        canReadAudit: @escaping @MainActor () -> Bool = { AuthService.shared.hasPermission(.readAiReviews) }
     ) {
         self.api = api
         self.appState = appState
         self.delegatePublicId = delegatePublicId
         self.canReadSignals = canReadSignals
         self.canSubmitDecision = canSubmitDecision
+        self.canReadAudit = canReadAudit
     }
 
     /// Drive one screen appearance end to end: open the session, run the
@@ -327,6 +334,46 @@ final class AiReviewsViewModel {
         return canSubmitDecision()
     }
 
+    /// Whether this session sees the decision audit list. Resolved live
+    /// from the server effective permissions (``read:ai_reviews``), never
+    /// from the role, so a grant or revoke takes effect on the next render.
+    var showsDecisions: Bool {
+        return canReadAudit()
+    }
+
+    /// The segments this session can show, in display order.
+    var segments: [AiReviewsSegment] {
+        return Self.segments(showsPendingInbox: showsPendingInbox, canReadAudit: showsDecisions)
+    }
+
+    /// Segment set predicate, kept pure so each permission combination is
+    /// pinned directly. Mirrors Android, which renders the pending inbox
+    /// only for a delegate with ``read:signals`` and the audit list only
+    /// with ``read:ai_reviews`` (``Capabilities.canReadAiReviewAudit``).
+    ///
+    /// Pending comes first, matching the screen's default selection. An
+    /// empty result means neither surface can load; the screen then shows
+    /// an empty Decisions list without requesting anything.
+    static func segments(showsPendingInbox: Bool, canReadAudit: Bool) -> [AiReviewsSegment] {
+        var result: [AiReviewsSegment] = []
+        if showsPendingInbox { result.append(.pending) }
+        if canReadAudit { result.append(.decisions) }
+        return result
+    }
+
+    /// The segment to render for the user's `selected` one: the selection
+    /// itself while it is available, otherwise the first available
+    /// segment, and ``AiReviewsSegment/decisions`` when none is. A
+    /// permission change while the screen is open can remove the selected
+    /// segment; this keeps the screen on one the session can load.
+    static func resolvedSegment(
+        _ selected: AiReviewsSegment,
+        available: [AiReviewsSegment]
+    ) -> AiReviewsSegment {
+        if available.contains(selected) { return selected }
+        return available.first ?? .decisions
+    }
+
     /// Pending-inbox visibility predicate, kept pure so the contract test
     /// pins it directly.
     ///
@@ -389,8 +436,9 @@ final class AiReviewsViewModel {
     }
 
     /// One fetch pass over both feeds, concurrently. The audit list is
-    /// always fetched; the pending inbox only in delegate mode (outside
-    /// it the endpoint would 422).
+    /// fetched only with ``read:ai_reviews`` (otherwise the endpoint would
+    /// 403); the pending inbox only in delegate mode (outside it the
+    /// endpoint would 422).
     ///
     /// Each feed commits THE MOMENT IT COMPLETES, never waiting on its
     /// sibling. This is what makes them genuinely independent: a pure
@@ -398,7 +446,9 @@ final class AiReviewsViewModel {
     /// can hang or crawl, and its already-successful inbox must still
     /// reach the screen — the earlier "await audit, then await pending"
     /// shape left that delegate staring at an empty inbox for as long as
-    /// the audit call took. The reverse holds for an operator.
+    /// the audit call took. A pure delegate no longer requests the audit
+    /// list at all, but a delegate that also holds ``read:ai_reviews``
+    /// still gets independent commits, as does an operator.
     ///
     /// The pass still does not RETURN until both feeds settle, so the
     /// serialized coordinator keeps its "a completed fetch satisfies the
@@ -410,8 +460,9 @@ final class AiReviewsViewModel {
         let fetch = fetchGeneration
         let session = sessionGeneration
         let delegateMode = showsPendingInbox
+        let auditMode = showsDecisions
 
-        async let auditDone: Void = commitAuditFeed(session: session, fetch: fetch)
+        async let auditDone: Void = commitAuditFeed(enabled: auditMode, session: session, fetch: fetch)
         async let pendingDone: Void = commitPendingFeed(
             enabled: delegateMode,
             session: session,
@@ -421,8 +472,16 @@ final class AiReviewsViewModel {
         await pendingDone
     }
 
-    /// Fetch and commit the audit list on its own completion.
-    private func commitAuditFeed(session: UInt64, fetch: UInt64) async {
+    /// Fetch and commit the audit list on its own completion. Without
+    /// ``read:ai_reviews`` the feed is cleared without a request, so rows
+    /// loaded before a revoke do not linger.
+    private func commitAuditFeed(enabled: Bool, session: UInt64, fetch: UInt64) async {
+        guard enabled else {
+            guard canCommitFetch(session: session, fetch: fetch) else { return }
+            reviews = []
+            loadError = nil
+            return
+        }
         do {
             let items = try await api.fetchAiReviews()
             guard canCommitFetch(session: session, fetch: fetch) else { return }

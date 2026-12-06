@@ -199,6 +199,47 @@ final class AiReviewPermissionContractTests: XCTestCase {
         )
     }
 
+    /// Issue #283: the Decisions segment follows `read:ai_reviews` in the
+    /// server effective permissions, never the role. A pure delegate sees
+    /// only Pending, an admin without a delegate row only Decisions, and an
+    /// admin-role session whose effective permissions omit the grant no
+    /// Decisions at all.
+    func testSegmentsFollowEffectivePermissionsNotRole() {
+        let authService = AuthService(session: .shared)
+        let viewModel = AiReviewsViewModel(
+            api: MockAPIClient(),
+            appState: AppState(
+                userDefaults: UserDefaults(suiteName: "AiReviewPermissionContractTests-\(UUID().uuidString)")!,
+                preferredLanguagesProvider: { ["en-US"] }
+            ),
+            delegatePublicId: { authService.currentUser?.delegatePublicId },
+            canReadSignals: { authService.hasPermission(.readSignals) },
+            canSubmitDecision: { authService.hasPermission(.submitAiReviewDecision) },
+            canReadAudit: { authService.hasPermission(.readAiReviews) }
+        )
+
+        authService.currentUser = Self.makeUser(
+            role: .aiDelegate,
+            delegatePublicId: "delegate-1",
+            effectivePermissions: [.submitAiReviewDecision, .readSignals]
+        )
+        XCTAssertEqual(viewModel.segments, [.pending], "a pure delegate sees only its inbox")
+
+        authService.currentUser = Self.makeUser(
+            role: .admin,
+            delegatePublicId: nil,
+            effectivePermissions: rolePermissions[.admin] ?? []
+        )
+        XCTAssertEqual(viewModel.segments, [.decisions], "an admin keeps the decision history")
+
+        authService.currentUser = Self.makeUser(
+            role: .admin,
+            delegatePublicId: "delegate-1",
+            effectivePermissions: [.submitAiReviewDecision, .readSignals]
+        )
+        XCTAssertEqual(viewModel.segments, [.pending], "the admin role alone does not grant the history")
+    }
+
     private static func makeUser(
         role: UserRole,
         delegatePublicId: String?,
