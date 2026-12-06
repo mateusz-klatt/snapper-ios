@@ -2584,6 +2584,7 @@ struct DelegateRead: Codable, Sendable {
     let createdAt: Date
     let isActive: Bool
     let caps: DelegateCapsBody
+    let tokenExpiresAt: Date?
 
     enum CodingKeys: String, CodingKey {
         case publicId = "public_id"
@@ -2593,6 +2594,7 @@ struct DelegateRead: Codable, Sendable {
         case createdAt = "created_at"
         case isActive = "is_active"
         case caps
+        case tokenExpiresAt = "token_expires_at"
     }
 }
 
