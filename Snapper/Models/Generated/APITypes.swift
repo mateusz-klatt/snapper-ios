@@ -4377,6 +4377,7 @@ struct PendingReviewSummaryItem: Codable, Sendable {
     let fanoutAfter: Date
     let instrument: String?
     let signalEnvelope: JsonObject?
+    let canDecide: Bool
 
     enum CodingKeys: String, CodingKey {
         case reviewPublicId = "review_public_id"
@@ -4388,6 +4389,7 @@ struct PendingReviewSummaryItem: Codable, Sendable {
         case fanoutAfter = "fanout_after"
         case instrument
         case signalEnvelope = "signal_envelope"
+        case canDecide = "can_decide"
     }
 }
 
