@@ -124,11 +124,11 @@ final class ParityViewHostingTests: XCTestCase {
         let now = Date()
         let live = MarketStreamInputs(
             connection: .connected, isReconnectScheduled: false, hasSelection: true,
-            topicsSubscribed: true, topicsPermitted: true, subscribedAt: now, lastFrameAt: now
+            topicsSubscribed: true, topicsPermitted: true, topicsDenied: false, subscribedAt: now, lastFrameAt: now
         )
         let offline = MarketStreamInputs(
             connection: .disconnected, isReconnectScheduled: false, hasSelection: true,
-            topicsSubscribed: false, topicsPermitted: false, subscribedAt: nil, lastFrameAt: nil
+            topicsSubscribed: false, topicsPermitted: false, topicsDenied: false, subscribedAt: nil, lastFrameAt: nil
         )
         XCTAssertEqual(MarketStream.derive(live, now: now), .live)
         XCTAssertEqual(MarketStream.derive(offline, now: now), .disconnected)

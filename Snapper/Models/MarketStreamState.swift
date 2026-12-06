@@ -20,7 +20,8 @@ enum MarketStreamState: Equatable, Sendable {
     /// waiting for its first market frame.
     case reconnecting
     /// Disconnected, failed, signed out, not started, no selection,
-    /// or the session is not permitted to read the market topics.
+    /// the session is not permitted to read the market topics, or the
+    /// server denied every market topic of the selection.
     case disconnected
 
     /// Catalog key of the label shown next to the dot.
@@ -70,6 +71,9 @@ struct MarketStreamInputs: Equatable, Sendable {
     let topicsSubscribed: Bool
     /// The session's ``available_topics`` permit both market topics.
     let topicsPermitted: Bool
+    /// The server's subscribe acknowledgement denied both market
+    /// topics, and no later acknowledgement accepted either of them.
+    let topicsDenied: Bool
     /// When the current subscription started on a connected socket.
     let subscribedAt: Date?
     /// When the last accepted market frame for the selection arrived
@@ -90,9 +94,11 @@ enum MarketStream {
     /// once a frame arrived within the threshold, orange while its
     /// first frame is still due, and stale after the threshold without
     /// one. Connection attempts and scheduled retries are orange; every
-    /// other case is grey.
+    /// other case is grey. A held all-topics denial is grey through
+    /// reconnect attempts too, as on Android: retrying cannot help
+    /// until the server accepts a market topic again.
     static func derive(_ inputs: MarketStreamInputs, now: Date) -> MarketStreamState {
-        guard inputs.hasSelection else { return .disconnected }
+        guard inputs.hasSelection, !inputs.topicsDenied else { return .disconnected }
         switch inputs.connection {
         case .connected:
             return connectedState(inputs, now: now)

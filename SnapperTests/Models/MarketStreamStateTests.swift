@@ -15,6 +15,7 @@ final class MarketStreamStateTests: XCTestCase {
         hasSelection: Bool = true,
         topicsSubscribed: Bool = true,
         topicsPermitted: Bool = true,
+        topicsDenied: Bool = false,
         liveness: MarketStreamLiveness = MarketStreamLiveness()
     ) -> MarketStreamInputs {
         return MarketStreamInputs(
@@ -23,6 +24,7 @@ final class MarketStreamStateTests: XCTestCase {
             hasSelection: hasSelection,
             topicsSubscribed: topicsSubscribed,
             topicsPermitted: topicsPermitted,
+            topicsDenied: topicsDenied,
             subscribedAt: liveness.subscribedAt,
             lastFrameAt: liveness.lastFrameAt
         )
@@ -100,6 +102,43 @@ final class MarketStreamStateTests: XCTestCase {
     func testDeniedTopicsAreOfflineEvenWithFrames() {
         let liveness = subscribed(frameAfter: 1)
         XCTAssertEqual(derive(inputs(topicsPermitted: false, liveness: liveness), at: 2), .disconnected)
+    }
+
+    /// An all-topics denial is Offline in every connection state,
+    /// including the attempts and scheduled retries that are otherwise
+    /// Reconnecting. Mirrors Android's ``MarketStream.derive`` rows.
+    func testAllTopicsDenialIsOfflineThroughRetries() {
+        let liveness = subscribed(frameAfter: 1)
+        let rows: [(WebSocketManager.ConnectionState, Bool)] = [
+            (.connected, false),
+            (.connecting, false),
+            (.authenticating, false),
+            (.disconnected, true),
+            (.disconnected, false),
+            (.error("x"), true),
+        ]
+        for (connection, retry) in rows {
+            let denied = inputs(
+                connection: connection,
+                isReconnectScheduled: retry,
+                topicsSubscribed: false,
+                topicsDenied: true,
+                liveness: liveness
+            )
+            XCTAssertEqual(derive(denied, at: 2), .disconnected, "\(connection) retry=\(retry)")
+        }
+    }
+
+    /// Without a held denial the same attempts and retries stay
+    /// Reconnecting, so a plain network drop is unchanged.
+    func testWithoutDenialAttemptsAndRetriesStayReconnecting() {
+        let liveness = subscribed(frameAfter: 1)
+        XCTAssertEqual(derive(inputs(connection: .connecting, topicsSubscribed: false, liveness: liveness), at: 2), .reconnecting)
+        XCTAssertEqual(derive(inputs(connection: .authenticating, topicsSubscribed: false, liveness: liveness), at: 2), .reconnecting)
+        XCTAssertEqual(
+            derive(inputs(connection: .disconnected, isReconnectScheduled: true, topicsSubscribed: false, liveness: liveness), at: 2),
+            .reconnecting
+        )
     }
 
     func testConnectedButNotSubscribedIsOffline() {
