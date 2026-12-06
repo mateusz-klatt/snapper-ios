@@ -6,6 +6,16 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The P&L timeline shows two more sections that Android already had. An Equity
+  card lists the latest equity, cash and position value, the current and
+  deepest drawdown, how many minutes were sampled, and notes on how to read
+  the figures, such as a spot-only scope or a currency restatement. A
+  Calculation history card lists the execution-history status, the calculation
+  version, mark source and as-of time, the window, the FX rate sources and,
+  behind a disclosure, any executions an operator corrected (#262).
+
 ## [4.0.2] — 2026-12-05
 
 ### Fixed
