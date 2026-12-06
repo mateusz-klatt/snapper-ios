@@ -18,6 +18,10 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the next handshake so the reconnect cannot time out the same way (#271).
 - The first live connection after a cold-start restore reuses the token the
   restore just received instead of rotating the session again (#271).
+- Signing in refreshes the session once instead of twice. The first live
+  connection after sign-in scopes the session to the saved wallet, so the
+  wallet picker no longer refreshes it again, and a wallet scope that finishes
+  before the connection hands its token to it (#267).
 
 ## [4.0.2] — 2026-12-05
 
