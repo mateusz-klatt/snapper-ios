@@ -15,6 +15,12 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Reducing or closing a position now saves the order on the device before
+  sending it and carries an order key, just like a new order. If the app can't
+  tell whether the reduction or close went through, the unresolved-order banner
+  appears at the top of the app with Check Orders, Retry (which reuses the same
+  key so the backend never places it twice) and Dismiss, and both new orders
+  and position reductions or closes are paused until it is resolved (#270).
 - A failed automatic wallet scope is rolled back once, when its request
   returns. A wallet picker that finishes waiting late no longer clears the
   selection while a newer attempt for the same wallet is running, and a retry

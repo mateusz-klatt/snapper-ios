@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// Wrapper that pairs a `PositionSnapshot` with an `Identifiable`
-/// conformance for SwiftUI `sheet(item:)` driving without
-/// retroactively conforming the generated `PositionData` type.
+/// Wrapper that pairs a `PositionSnapshot` with a fresh presentation
+/// identity for SwiftUI `sheet(item:)` driving without retroactively
+/// conforming the generated `PositionData` type, and ensuring each
+/// presentation receives a fresh sheet view model and idempotency key.
 private struct IdentifiedPosition: Identifiable {
+    let id = UUID()
     let position: PositionSnapshot
-
-    var id: String { position.publicId }
 }
 
 /// Positions list with reduce / close actions (iOS-Position-Mutations).
@@ -20,6 +20,7 @@ struct PositionsView: View {
     @EnvironmentObject private var authService: AuthService
     @EnvironmentObject private var webSocketManager: WebSocketManager
     @State private var viewModel: PositionsViewModel?
+    private let submitter = OrderSubmitter.shared
 
     @State private var segment: PositionsSegment = .current
     @State private var actionSheetPosition: PositionSnapshot?
@@ -119,6 +120,9 @@ struct PositionsView: View {
                 }
             }
         }
+        .onChange(of: submitter.statusCheckRequests) { _, _ in
+            Task { await viewModel?.load() }
+        }
         .confirmationDialog(
             Self.actionSheetTitle(for: actionSheetPosition, in: appState.locale.catalogLanguage),
             isPresented: Binding(
@@ -130,12 +134,18 @@ struct PositionsView: View {
             if authService.hasPermission(.managePositions) {
                 if PositionsViewModel.canSubmitReduce(position: position) {
                     Button(LocalizedStringKey("positions.row.actions.close"), role: .destructive) {
+                        guard viewModel?.canBeginReduce(for: position) == true else { return }
+                        viewModel?.submitError = nil
                         pendingClosePosition = position
                     }
+                    .disabled(viewModel?.canBeginReduce(for: position) != true)
                     .accessibilityLabel(LocalizedStringKey("positions.accessibility.label.closeButton"))
                     Button(LocalizedStringKey("positions.row.actions.reduce")) {
+                        guard viewModel?.canBeginReduce(for: position) == true else { return }
+                        viewModel?.submitError = nil
                         reduceModalPosition = IdentifiedPosition(position: position)
                     }
+                    .disabled(viewModel?.canBeginReduce(for: position) != true)
                     .accessibilityLabel(LocalizedStringKey("positions.accessibility.label.reduceButton"))
                 }
                 if PositionsViewModel.canAttachPlan(position: position) {
@@ -164,7 +174,7 @@ struct PositionsView: View {
             presenting: pendingClosePosition
         ) { position in
             Button(LocalizedStringKey("positions.row.actions.close"), role: .destructive) {
-                Task { await viewModel?.submitMarketReduce(position: position, quantity: abs(position.quantity)) }
+                Task { await viewModel?.submitClose(position: position) }
             }
             Button(LocalizedStringKey("positions.reduce.cancel"), role: .cancel) {
                 pendingClosePosition = nil
@@ -175,10 +185,25 @@ struct PositionsView: View {
         .sheet(item: $reduceModalPosition) { wrapper in
             ReducePositionView(
                 position: wrapper.position,
-                onSubmit: { quantity in
-                    await viewModel?.submitMarketReduce(position: wrapper.position, quantity: quantity) ?? false
+                submitError: Binding(
+                    get: { viewModel?.submitError },
+                    set: { viewModel?.submitError = $0 }
+                ),
+                canStartReduce: {
+                    viewModel?.canBeginReduce(for: wrapper.position) == true
+                },
+                onSubmitWithKey: { quantity, idempotencyKey in
+                    await viewModel?.submitMarketReduce(
+                        position: wrapper.position,
+                        quantity: quantity,
+                        idempotencyKey: idempotencyKey
+                    ) ?? false
                 }
             )
+            .id(wrapper.id)
+            .onDisappear {
+                viewModel?.submitError = nil
+            }
         }
         .sheet(item: $bracketModalPosition) { wrapper in
             AttachBracketSheet(
@@ -209,7 +234,7 @@ struct PositionsView: View {
         .alert(
             LocalizedStringKey("common.error.submissionFailed"),
             isPresented: Binding(
-                get: { viewModel?.submitError != nil },
+                get: { reduceModalPosition == nil && viewModel?.submitError != nil },
                 set: { if !$0 { viewModel?.submitError = nil } }
             ),
             presenting: viewModel?.submitError
@@ -268,24 +293,40 @@ enum PositionsSegment: String, CaseIterable, Identifiable {
 
 struct ReducePositionView: View {
     let position: PositionSnapshot
-    let onSubmit: (Double) async -> Bool
+    @Binding private var submitError: String?
+    private let onSubmitWithKey: (Double, String) async -> Bool
 
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
-    @State private var quantity: Double
-    @State private var isSubmitting = false
+    @State private var viewModel: ReducePositionSheetViewModel
 
     init(
         position: PositionSnapshot,
         onSubmit: @escaping (Double) async -> Bool
     ) {
-        self.position = position
-        self.onSubmit = onSubmit
-        _quantity = State(initialValue: abs(position.quantity) * 0.5)
+        self.init(
+            position: position,
+            submitError: .constant(nil),
+            canStartReduce: { true },
+            onSubmitWithKey: { quantity, _ in await onSubmit(quantity) }
+        )
     }
 
-    private var maxQuantity: Double {
-        return abs(position.quantity)
+    init(
+        position: PositionSnapshot,
+        submitError: Binding<String?> = .constant(nil),
+        canStartReduce: @escaping @MainActor () -> Bool = { OrderSubmitter.shared.canStartCreate },
+        onSubmitWithKey: @escaping (Double, String) async -> Bool
+    ) {
+        self.position = position
+        self._submitError = submitError
+        self.onSubmitWithKey = onSubmitWithKey
+        self._viewModel = State(
+            initialValue: ReducePositionSheetViewModel(
+                position: position,
+                createGate: canStartReduce
+            )
+        )
     }
 
     var body: some View {
@@ -313,17 +354,19 @@ struct ReducePositionView: View {
                     HStack {
                         Text(LocalizedStringKey("positions.reduce.sizeLabel"))
                         Spacer()
-                        Text(quantity.formattedDecimal(in: appState.locale, fractionDigits: 4))
+                        Text(viewModel.quantity.formattedDecimal(in: appState.locale, fractionDigits: 4))
                             .font(.body.monospaced())
                     }
-                    Slider(value: $quantity, in: 0...maxQuantity)
+                    Slider(value: $viewModel.quantity, in: 0...viewModel.maxQuantity)
+                        .disabled(viewModel.isSubmitting)
                     HStack {
                         ForEach([0.25, 0.5, 0.75, 1.0], id: \.self) { ratio in
                             Button(ratio.formattedPercent(in: appState.locale, fractionDigits: 0)) {
-                                quantity = maxQuantity * ratio
+                                viewModel.applyRatio(ratio)
                             }
                             .buttonStyle(.bordered)
                             .frame(maxWidth: .infinity)
+                            .disabled(viewModel.isSubmitting)
                         }
                     }
                 } header: {
@@ -337,25 +380,38 @@ struct ReducePositionView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(LocalizedStringKey("positions.reduce.cancel")) { dismiss() }
+                        .disabled(viewModel.isSubmitting)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(LocalizedStringKey("positions.reduce.confirm")) {
                         Task {
-                            isSubmitting = true
-                            let succeeded = await onSubmit(quantity)
-                            isSubmitting = false
-                            if succeeded {
+                            if await viewModel.submit(via: onSubmitWithKey) {
                                 dismiss()
                             }
                         }
                     }
-                    .disabled(quantity <= 0 || isSubmitting)
+                    .disabled(!viewModel.canSubmit)
                 }
             }
             .overlay {
-                if isSubmitting {
+                if viewModel.isSubmitting {
                     ProgressView().controlSize(.large)
                 }
+            }
+            .interactiveDismissDisabled(viewModel.isSubmitting)
+            .alert(
+                LocalizedStringKey("common.error.submissionFailed"),
+                isPresented: Binding(
+                    get: { submitError != nil },
+                    set: { if !$0 { submitError = nil } }
+                ),
+                presenting: submitError
+            ) { _ in
+                Button(LocalizedStringKey("common.ok"), role: .cancel) {
+                    submitError = nil
+                }
+            } message: { error in
+                Text(error)
             }
         }
     }

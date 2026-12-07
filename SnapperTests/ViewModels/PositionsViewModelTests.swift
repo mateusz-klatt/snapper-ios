@@ -6,24 +6,29 @@ final class PositionsViewModelTests: XCTestCase {
 
     private var mockAPI: MockAPIClient!
     private var appState: AppState!
+    private var harness: OrderSubmitterHarness!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         mockAPI = MockAPIClient()
         let suiteName = "PositionsViewModelTests-\(UUID().uuidString)"
         let userDefaults = UserDefaults(suiteName: suiteName)!
         userDefaults.removePersistentDomain(forName: suiteName)
         appState = AppState(userDefaults: userDefaults)
+        appState.locale = .us
+        harness = OrderSubmitterHarness(api: mockAPI)
+        await harness.submitter.activate()
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         mockAPI = nil
         appState = nil
-        super.tearDown()
+        harness = nil
+        try await super.tearDown()
     }
 
     private func makeViewModel() -> PositionsViewModel {
-        return PositionsViewModel(api: mockAPI, appState: appState)
+        return PositionsViewModel(api: mockAPI, appState: appState, submitter: harness.submitter)
     }
 
     private static let baseTimestamp = Date(timeIntervalSince1970: 1_700_000_000)
@@ -179,8 +184,7 @@ final class PositionsViewModelTests: XCTestCase {
         let viewModel = makeViewModel()
         let pos = makePosition(publicId: "p-1")
         mockAPI.fetchPositionsHandler = { [pos] }
-        let plan = makeExecutionPlan()
-        mockAPI.createOrderHandler = { _ in plan }
+        mockAPI.createOrderWireHandler = { _, _ in OrderSubmitterHarness.created }
         let result = await viewModel.submitMarketReduce(position: pos, quantity: 0.5)
         XCTAssertTrue(result)
         XCTAssertEqual(viewModel.positions.count, 1, "Reload populates after submit")
@@ -198,7 +202,7 @@ final class PositionsViewModelTests: XCTestCase {
     func testSubmitMarketReduceAPIFailureStampsError() async {
         let viewModel = makeViewModel()
         let pos = makePosition(publicId: "p-1")
-        mockAPI.createOrderHandler = { _ in throw APIError.httpError(422) }
+        mockAPI.createOrderWireHandler = { _, _ in .response(statusCode: 422, body: Data()) }
         let result = await viewModel.submitMarketReduce(position: pos, quantity: 0.5)
         XCTAssertFalse(result)
         XCTAssertEqual(viewModel.submitError, "Couldn't submit the order. Try again.")

@@ -91,9 +91,6 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
             throw APIError.invalidResponse
         }
 
-        var createOrder: @Sendable (CreateOrderCommand) async throws -> ExecutionPlanResponse = { _ in
-            throw APIError.invalidResponse
-        }
         var createOrderWire: @Sendable (DurableCreate, SessionPin) async -> CreateAttempt = { _, _ in
             .failure(.invalidResponse)
         }
@@ -262,10 +259,6 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         set { write(\.fetchPnlSeries, newValue) }
     }
 
-    var createOrderHandler: @Sendable (CreateOrderCommand) async throws -> ExecutionPlanResponse {
-        get { read(\.createOrder) }
-        set { write(\.createOrder, newValue) }
-    }
     var createOrderWireHandler: @Sendable (DurableCreate, SessionPin) async -> CreateAttempt {
         get { read(\.createOrderWire) }
         set { write(\.createOrderWire, newValue) }
@@ -455,10 +448,6 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         valuationCcy: String
     ) async throws -> PnlSeriesData {
         return try await fetchPnlSeriesHandler(walletPublicId, mode, granularity, from, to, valuationCcy)
-    }
-
-    func createOrder(command: CreateOrderCommand) async throws -> ExecutionPlanResponse {
-        return try await createOrderHandler(command)
     }
 
     func createOrder(_ create: DurableCreate, pin: SessionPin) async -> CreateAttempt {
