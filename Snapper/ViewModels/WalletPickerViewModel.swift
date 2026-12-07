@@ -112,36 +112,32 @@ final class WalletPickerViewModel {
     ///
     /// Scoping goes through ``AppState/scopeAutomatically(to:using:)``,
     /// so pickers that target the same wallet share one request. When
-    /// scoping fails, the selection is rolled back to the last committed
-    /// selection if that wallet is still visible, and cleared otherwise.
-    /// The rollback is skipped when the session was torn down or changed
-    /// (login or logout), when the selection changed while the refresh
-    /// was in flight, or when another scope succeeded after this attempt
-    /// started. In each case the failure says nothing about the current
-    /// selection. For example, a 401 logout empties the wallet list, and
-    /// a rollback would then delete a valid saved preference.
+    /// scoping fails, that shared flight rolls the selection back once,
+    /// as soon as the request returns; this caller only awaits it. A
+    /// picker that resumes late therefore never undoes a newer attempt.
     func loadAndScope(using scoper: WalletScopeSelecting) async {
         await loadWallets()
         guard let publicId = appState.selectedWalletPublicId,
               appState.availableWallets.contains(where: { $0.publicId == publicId }) else {
             return
         }
-        let sessionBeforeScope = appState.walletSessionVersion
-        let commitsBeforeScope = appState.walletScopeCommitVersion
-        if await appState.scopeAutomatically(to: publicId, using: scoper) {
-            return
+        _ = await appState.scopeAutomatically(to: publicId, using: scoper)
+    }
+
+    /// Manual pick from the picker menu. The backend scope is asked
+    /// first, and the selection is applied (and recorded as committed)
+    /// only after the backend confirms it. A wallet that is not in the
+    /// visible list (for example one evicted after the menu rendered)
+    /// is never sent as a hint. A refused or failed scope leaves both
+    /// the selection and the committed scope unchanged.
+    @discardableResult
+    func pickWallet(_ publicId: String, using scoper: WalletScopeSelecting) async -> Bool {
+        guard appState.availableWallets.contains(where: { $0.publicId == publicId }) else {
+            return false
         }
-        guard scoper.hasActiveWalletSession,
-              appState.walletSessionVersion == sessionBeforeScope,
-              appState.walletScopeCommitVersion == commitsBeforeScope,
-              appState.selectedWalletPublicId == publicId else {
-            return
-        }
-        let committed = appState.committedWalletPublicId
-        let committedIsVisible = committed.map { id in
-            appState.availableWallets.contains(where: { $0.publicId == id })
-        } ?? false
-        appState.selectedWalletPublicId = committedIsVisible ? committed : nil
+        guard await scoper.selectActiveWallet(publicId) else { return false }
+        selectWallet(publicId)
+        return true
     }
 
     /// Apply a selection the backend scope confirmed (manual pick), or

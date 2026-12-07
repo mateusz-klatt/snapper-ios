@@ -306,15 +306,7 @@ struct EditDevicePrefView: View {
     }
 
     private func loadWallets() async {
-        guard appState.availableWallets.isEmpty else { return }
-        let versionAtStart = appState.walletListVersion
-        do {
-            let wallets = try await APIClient.shared.fetchWallets()
-            guard appState.walletListVersion == versionAtStart else { return }
-            appState.availableWallets = wallets
-        } catch {
-            logger.info("Wallet catalog refresh skipped: \(error.localizedDescription)")
-        }
+        await appState.seedWalletCatalogIfEmpty(using: APIClient.shared)
     }
     var isAlertTypeLocked: Bool {
         if case .edit = mode { return true }

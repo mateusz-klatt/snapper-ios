@@ -590,6 +590,189 @@ final class AuthServiceSessionRestoreTests: XCTestCase {
         XCTAssertEqual(refreshCookieValue(), "persisted-cookie")
     }
 
+    /// #271: the first WebSocket handshake after a restore uses the
+    /// ws_token the restore minted instead of rotating the cookie again.
+    func testFirstHandshakeAfterRestoreReusesRestoredToken() async {
+        let recorder = recorder!
+        MockURLProtocol.requestHandler = { request in
+            recorder.record(request)
+            return Self.refreshSuccess(for: request, wsToken: "restored-ws-token")
+        }
+        await authService.restoreSession()
+
+        let handshake = await authService.handshakeWsToken(pinnedTo: authService.sessionPin())
+
+        XCTAssertEqual(handshake.tokenValue, "restored-ws-token")
+        XCTAssertEqual(recorder.count, 1, "The handshake must not rotate the refresh cookie again.")
+    }
+
+    /// The restored token is handed out once; a reconnect fetches anew.
+    func testRestoredHandshakeTokenIsUsedOnlyOnce() async {
+        let recorder = recorder!
+        MockURLProtocol.requestHandler = { request in
+            recorder.record(request)
+            return Self.refreshSuccess(for: request, wsToken: "ws-token-\(recorder.count)")
+        }
+        await authService.restoreSession()
+
+        let first = await authService.handshakeWsToken(pinnedTo: authService.sessionPin())
+        let second = await authService.handshakeWsToken(pinnedTo: authService.sessionPin())
+
+        XCTAssertEqual(first.tokenValue, "ws-token-1")
+        XCTAssertEqual(second.tokenValue, "ws-token-2")
+    }
+
+    /// A restored token that is about to expire is not reused.
+    func testExpiringRestoredTokenIsNotReusedForHandshake() async {
+        let recorder = recorder!
+        MockURLProtocol.requestHandler = { request in
+            recorder.record(request)
+            return Self.refreshSuccess(
+                for: request,
+                wsToken: "ws-token-\(recorder.count)",
+                expiresAt: Date(timeIntervalSinceNow: 5)
+            )
+        }
+        await authService.restoreSession()
+
+        let handshake = await authService.handshakeWsToken(pinnedTo: authService.sessionPin())
+
+        XCTAssertEqual(handshake.tokenValue, "ws-token-2")
+    }
+
+    /// #271: a transient refresh failure right after a restore is
+    /// reported as unavailable, which the socket answers by
+    /// reconnecting rather than logging out.
+    func testTransientRefreshFailureAfterRestoreIsUnavailable() async {
+        let recorder = recorder!
+        MockURLProtocol.requestHandler = { request in
+            recorder.record(request)
+            if recorder.count == 1 {
+                return Self.refreshSuccess(for: request, wsToken: "restored-ws-token")
+            }
+            if recorder.count == 2 {
+                return MockURLProtocol.errorResponse(statusCode: 503, message: "unavailable")
+            }
+            throw MockURLProtocol.networkError()
+        }
+        await authService.restoreSession()
+
+        let serverError = await authService.refreshWsToken()
+        let offline = await authService.refreshWsToken()
+
+        XCTAssertEqual(serverError, .unavailable)
+        XCTAssertEqual(offline, .unavailable)
+        XCTAssertTrue(authService.isAuthenticated)
+        XCTAssertEqual(authService.currentUser?.username, "alice")
+    }
+
+    /// A 401 is a confirmed rejection.
+    func testRejectedRefreshAfterRestoreIsRejected() async {
+        let recorder = recorder!
+        MockURLProtocol.requestHandler = { request in
+            recorder.record(request)
+            if recorder.count == 1 {
+                return Self.refreshSuccess(for: request, wsToken: "restored-ws-token")
+            }
+            return MockURLProtocol.errorResponse(statusCode: 401, message: "Invalid refresh token")
+        }
+        await authService.restoreSession()
+
+        let fetch = await authService.refreshWsToken()
+
+        XCTAssertEqual(fetch, .rejected)
+    }
+
+    /// Request timeouts and throttling are transient (#271): only other
+    /// 4xx answers confirm that the session was rejected.
+    func testTimeoutAndThrottleAreUnavailableButForbiddenIsRejected() async {
+        let recorder = recorder!
+        MockURLProtocol.requestHandler = { request in
+            recorder.record(request)
+            switch recorder.count {
+            case 1:
+                return Self.refreshSuccess(for: request, wsToken: "restored-ws-token")
+            case 2:
+                return MockURLProtocol.errorResponse(statusCode: 408, message: "timeout")
+            case 3:
+                return MockURLProtocol.errorResponse(statusCode: 429, message: "slow down")
+            default:
+                return MockURLProtocol.errorResponse(statusCode: 403, message: "forbidden")
+            }
+        }
+        await authService.restoreSession()
+
+        let timedOut = await authService.refreshWsToken()
+        let throttled = await authService.refreshWsToken()
+        let forbidden = await authService.refreshWsToken()
+
+        XCTAssertEqual(timedOut, .unavailable)
+        XCTAssertEqual(throttled, .unavailable)
+        XCTAssertEqual(forbidden, .rejected)
+    }
+
+    /// A refresh after the restore rotates the cookie, so the restored
+    /// token is forgotten and the next handshake fetches a fresh one.
+    func testRefreshAfterRestoreForgetsTheRestoredHandshakeToken() async {
+        let recorder = recorder!
+        MockURLProtocol.requestHandler = { request in
+            recorder.record(request)
+            return Self.refreshSuccess(for: request, wsToken: "ws-token-\(recorder.count)")
+        }
+        await authService.restoreSession()
+
+        let refreshed = await authService.refreshWsToken()
+        let handshake = await authService.handshakeWsToken(pinnedTo: authService.sessionPin())
+
+        XCTAssertEqual(refreshed.tokenValue, "ws-token-2")
+        XCTAssertEqual(handshake.tokenValue, "ws-token-3", "The restored token must not outlive a rotation.")
+        XCTAssertEqual(recorder.count, 3)
+    }
+
+    /// The restored token keeps the expiry the backend minted it with,
+    /// so the handshake can be checked against the token's own lifetime.
+    func testRestoredHandshakeTokenKeepsItsOwnExpiry() async {
+        let expiresAt = Date(timeIntervalSinceNow: 600)
+        MockURLProtocol.requestHandler = { request in
+            Self.refreshSuccess(for: request, wsToken: "restored-ws-token", expiresAt: expiresAt)
+        }
+        await authService.restoreSession()
+
+        let handshake = await authService.handshakeWsToken(pinnedTo: authService.sessionPin())
+
+        XCTAssertEqual(handshake.tokenValue, "restored-ws-token")
+        let expiry = handshake.tokenExpiry?.timeIntervalSince1970 ?? 0
+        XCTAssertEqual(expiry, expiresAt.timeIntervalSince1970, accuracy: 1)
+    }
+
+    /// A handshake pinned to a replaced session is superseded without a
+    /// request and leaves the restored token to the current session.
+    func testStalePinnedHandshakeLeavesTheRestoredTokenAlone() async {
+        let recorder = recorder!
+        MockURLProtocol.requestHandler = { request in
+            recorder.record(request)
+            return Self.refreshSuccess(for: request, wsToken: "ws-token-\(recorder.count)")
+        }
+        await authService.restoreSession()
+        let current = authService.sessionPin()
+        let stale = SessionPin(epoch: current.epoch &- 1, generation: current.generation, baseURL: current.baseURL)
+
+        let staleHandshake = await authService.handshakeWsToken(pinnedTo: stale)
+        let currentHandshake = await authService.handshakeWsToken(pinnedTo: current)
+
+        XCTAssertEqual(staleHandshake, .superseded)
+        XCTAssertEqual(currentHandshake.tokenValue, "ws-token-1", "The current session still gets its restored token.")
+        XCTAssertEqual(recorder.count, 1, "Neither handshake may rotate the refresh cookie.")
+    }
+
+    /// Without a session there is nothing to refresh.
+    func testHandshakeFetchWithoutSessionIsRejected() async {
+        let fetch = await authService.handshakeWsToken(pinnedTo: authService.sessionPin())
+
+        XCTAssertEqual(fetch, .rejected)
+    }
+
+
     /// Rebuild the service on a session whose refresh responses wait for
     /// ``barrier``. The response is held off the URLProtocol thread, so
     /// login and logout requests are still served meanwhile.

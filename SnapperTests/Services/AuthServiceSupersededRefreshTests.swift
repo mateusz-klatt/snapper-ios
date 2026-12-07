@@ -337,7 +337,7 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
         let restError = await restOwner.value
         let waiterOutcome = await waiter.value
         XCTAssertTrue(restError is CancellationError, "Unexpected error: \(String(describing: restError))")
-        XCTAssertEqual(waiterOutcome, .failed)
+        XCTAssertEqual(waiterOutcome, .unavailable)
         XCTAssertEqual(service.logoutCalls, 0)
         XCTAssertTrue(service.isAuthenticated)
     }
@@ -386,7 +386,7 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
     }
 
     /// (e) The same refusal reported straight from the service.
-    func testGenuineRefreshRejectionWhileOwnedReportsFailed() async {
+    func testGenuineRefreshRejectionWhileOwnedReportsRejected() async {
         let service = makeService(baseURL: { Self.backendBaseURL })
         transport.setHeldRefreshLimit(0)
         AuthStubURLProtocol.handler = { request in
@@ -395,7 +395,7 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
 
         let outcome = await service.refreshWsToken()
 
-        XCTAssertEqual(outcome, .failed)
+        XCTAssertEqual(outcome, .rejected)
         XCTAssertEqual(transport.log.count(ofSuffix: AppConfig.Endpoints.refresh), 1)
     }
 
@@ -415,14 +415,14 @@ final class AuthServiceSupersededRefreshTests: XCTestCase {
     }
 
     /// No signed-in user is still a rejection.
-    func testRefreshWithoutSignedInUserReportsFailed() async {
+    func testRefreshWithoutSignedInUserReportsRejected() async {
         let service = makeService(baseURL: { Self.backendBaseURL })
         service.currentUser = nil
         service.isAuthenticated = false
 
         let outcome = await service.refreshWsToken()
 
-        XCTAssertEqual(outcome, .failed)
+        XCTAssertEqual(outcome, .rejected)
         XCTAssertEqual(transport.log.count(ofSuffix: AppConfig.Endpoints.refresh), 0)
     }
 
@@ -822,7 +822,7 @@ final class APIClientPinnedRecoveryTests: XCTestCase {
     /// pinned session has been replaced.
     func testTokenForReplacedSessionDoesNotReplay() async {
         let auth = FakeAuthService()
-        await auth.setNextOutcome(.token("fresh"))
+        await auth.setNextOutcome(.token("fresh", expiresAt: Date().addingTimeInterval(900)))
         await auth.setSessionIsCurrent(false)
         let client = APIClient(session: session, authService: auth, apiBaseURLProvider: { "https://backend.example/api" })
 
@@ -841,12 +841,12 @@ final class APIClientPinnedRecoveryTests: XCTestCase {
     /// pin taken before the request was sent.
     func testFailedRecoveryRefreshesAndLogsOutThePinnedSessionOnly() async {
         let auth = FakeAuthService()
-        await auth.setNextOutcome(.failed)
+        await auth.setNextOutcome(.rejected)
         let client = APIClient(session: session, authService: auth, apiBaseURLProvider: { "https://backend.example/api" })
 
         _ = try? await client.fetchRelatedInstruments(exchange: "XNAS", symbol: "AAPL")
 
-        let pin = await auth.currentPin
+        let pin = auth.currentPin
         let refreshPins = await auth.refreshPins
         let logoutPins = await auth.logoutPins
         let logoutCalls = await auth.logoutCalls
@@ -859,7 +859,7 @@ final class APIClientPinnedRecoveryTests: XCTestCase {
     /// log out when the refresh then fails.
     func testCancelledCallerDoesNotLogOutAfterFailedRefresh() async {
         let auth = FakeAuthService()
-        await auth.setNextOutcome(.failed)
+        await auth.setNextOutcome(.rejected)
         let gate = TestGate()
         await auth.setRefreshBarrier { await gate.pass() }
         let client = APIClient(session: session, authService: auth, apiBaseURLProvider: { "https://backend.example/api" })
@@ -886,7 +886,7 @@ final class APIClientPinnedRecoveryTests: XCTestCase {
     /// does not log out.
     func testFailedRecoveryForReplacedSessionDoesNotLogOut() async {
         let auth = FakeAuthService()
-        await auth.setNextOutcome(.failed)
+        await auth.setNextOutcome(.rejected)
         await auth.setSessionIsCurrent(false)
         let client = APIClient(session: session, authService: auth, apiBaseURLProvider: { "https://backend.example/api" })
 
