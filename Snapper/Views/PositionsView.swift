@@ -20,7 +20,7 @@ struct PositionsView: View {
     @EnvironmentObject private var authService: AuthService
     @EnvironmentObject private var webSocketManager: WebSocketManager
     @State private var viewModel: PositionsViewModel?
-    private let submitter = OrderSubmitter.shared
+    private let submitter: OrderSubmitter
 
     @State private var segment: PositionsSegment = .current
     @State private var actionSheetPosition: PositionSnapshot?
@@ -28,6 +28,16 @@ struct PositionsView: View {
     @State private var bracketModalPosition: IdentifiedPosition?
     @State private var trailingStopModalPosition: IdentifiedPosition?
     @State private var pendingClosePosition: PositionSnapshot?
+
+    /// Test seam: a hosting test injects a ViewModel and submitter wired
+    /// to an isolated store and mock API. Production passes nothing.
+    init(
+        viewModel: PositionsViewModel? = nil,
+        submitter: OrderSubmitter = .shared
+    ) {
+        self._viewModel = State(initialValue: viewModel)
+        self.submitter = submitter
+    }
 
     var body: some View {
         NavigationStack {

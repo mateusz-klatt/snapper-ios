@@ -494,4 +494,74 @@ final class PositionsViewModelPendingOrderTests: XCTestCase {
         XCTAssertEqual(outcomes.filter { !$0 }.count, 1)
         XCTAssertEqual(sends.all.count, 1, "Shared submitter must serialize concurrent close calls")
     }
+
+    func testInvalidQuantityAndFlatPositionAreRejectedBeforeSend() async {
+        let viewModel = makeViewModel()
+        let sends = RecordedSends()
+        harness.api.createOrderWireHandler = { create, pin in
+            sends.append(create, pin: pin, onDiskSlot: nil)
+            return OrderSubmitterHarness.created
+        }
+
+        let zeroQty = await viewModel.submitMarketReduce(position: makePosition(quantity: 1.0), quantity: 0)
+        XCTAssertFalse(zeroQty)
+        XCTAssertEqual(viewModel.submitError, "Invalid quantity")
+
+        viewModel.submitError = nil
+        let nonFiniteQty = await viewModel.submitMarketReduce(position: makePosition(quantity: 1.0), quantity: .nan)
+        XCTAssertFalse(nonFiniteQty)
+        XCTAssertEqual(viewModel.submitError, "Invalid quantity")
+
+        viewModel.submitError = nil
+        let flatPosition = await viewModel.submitMarketReduce(position: makePosition(quantity: 0.0), quantity: 0.5)
+        XCTAssertFalse(flatPosition)
+        XCTAssertEqual(viewModel.submitError, "Invalid quantity")
+        XCTAssertTrue(sends.all.isEmpty)
+    }
+
+    func testEmptyIdempotencyKeyFailsCommandBuildWithoutSending() async {
+        let viewModel = makeViewModel()
+        let sends = RecordedSends()
+        harness.api.createOrderWireHandler = { create, pin in
+            sends.append(create, pin: pin, onDiskSlot: nil)
+            return OrderSubmitterHarness.created
+        }
+
+        let succeeded = await viewModel.submitMarketReduce(
+            position: makePosition(quantity: 1.0),
+            quantity: 0.5,
+            idempotencyKey: ""
+        )
+
+        XCTAssertFalse(succeeded)
+        XCTAssertEqual(
+            viewModel.submitError,
+            "Couldn't save the order on this device, so it wasn't sent. Try again."
+        )
+        XCTAssertTrue(sends.all.isEmpty)
+    }
+
+    func testExternalSlotReservationCausesPostSendBlockedError() async throws {
+        let viewModel = makeViewModel()
+        let sends = RecordedSends()
+        harness.api.createOrderWireHandler = { create, pin in
+            sends.append(create, pin: pin, onDiskSlot: nil)
+            return OrderSubmitterHarness.created
+        }
+        _ = try await harness.store.reserveIfEmpty(PendingOrderFixture.record())
+
+        let succeeded = await viewModel.submitMarketReduce(
+            position: makePosition(quantity: 1.0),
+            quantity: 0.5,
+            idempotencyKey: "post-send-blocked"
+        )
+
+        XCTAssertFalse(succeeded)
+        XCTAssertEqual(
+            viewModel.submitError,
+            "Another order is still unresolved. Resolve it before placing a new one."
+        )
+        XCTAssertTrue(sends.all.isEmpty)
+        XCTAssertFalse(harness.submitter.canStartCreate)
+    }
 }

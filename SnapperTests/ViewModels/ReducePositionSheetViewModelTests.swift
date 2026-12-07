@@ -136,6 +136,11 @@ final class ReducePositionSheetViewModelTests: XCTestCase {
         XCTAssertTrue(viewModel.canSubmit)
     }
 
+    func testDefaultCreateGateReadsOrderSubmitter() {
+        let viewModel = ReducePositionSheetViewModel(position: makePosition(quantity: 2.0))
+        XCTAssertEqual(viewModel.canSubmit, OrderSubmitter.shared.canStartCreate)
+    }
+
     func testInvalidQuantityAndConcurrentReEntryAreRejected() async {
         let gate = SendGate()
         let viewModel = ReducePositionSheetViewModel(
