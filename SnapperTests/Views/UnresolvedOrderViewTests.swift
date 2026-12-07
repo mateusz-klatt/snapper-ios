@@ -254,6 +254,72 @@ final class UnresolvedOrderViewTests: XCTestCase {
         XCTAssertEqual(scoper.requested, ["wallet-1"])
     }
 
+    /// Hosting ``MainTabView`` itself triggers ``SessionWalletScope`` when
+    /// a session is established, even when the visible tab has no toolbar
+    /// ``WalletPicker`` (such as Alerts).
+    func testMainTabViewScopesWalletsWhenSessionIsEstablished() async throws {
+        let api = MockAPIClient()
+        api.fetchWalletsHandler = { [WalletInfoFixture.make(publicId: "wallet-1", label: "Main")] }
+        let suite = "UnresolvedOrderViewTests.mainTab.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let appState = AppState(userDefaults: defaults, apiClientProvider: { api })
+        appState.locale = .us
+        let auth = MainTabViewTestAuthService(session: .shared, appStateProvider: { appState })
+        let webSocket = WebSocketManager(
+            authService: auth,
+            taskFactory: FakeWebSocketTaskFactory(task: FakeWebSocketTask()),
+            sleeper: FakeSleeper()
+        )
+        let coordinator = NavigationCoordinator()
+
+        let controller = UIHostingController(rootView: MainTabView()
+            .environment(appState)
+            .environmentObject(auth as AuthService)
+            .environmentObject(webSocket)
+            .environmentObject(coordinator)
+            .environment(\.locale, appState.locale.nativeLocale))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let hosted = UIWindow(windowScene: scene)
+        hosted.rootViewController = controller
+        hosted.makeKeyAndVisible()
+        window = hosted
+        controller.view.layoutIfNeeded()
+
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertTrue(appState.availableWallets.isEmpty, "Signed out: no wallet fetch")
+        XCTAssertTrue(auth.requestedWallets.isEmpty)
+
+        let scoped = expectation(description: "MainTabView scopes wallet on session establishment")
+        auth.onSelectWallet = { _ in scoped.fulfill() }
+        auth.currentUser = UserProfile(
+            type: nil,
+            sequenceId: 1,
+            publicId: "user-0001",
+            timestamp: createdAt,
+            sessionId: "session-main-tab-scope",
+            topic: nil,
+            username: "alice",
+            email: nil,
+            role: .viewer,
+            isActive: true,
+            createdAt: createdAt,
+            operatorPublicIds: nil,
+            primaryOperatorPublicId: nil,
+            activeWalletPublicId: nil,
+            defaultLanguage: nil,
+            effectivePermissions: [.readNotifications],
+            delegatePublicId: nil
+        )
+        auth.isAuthenticated = true
+
+        await fulfillment(of: [scoped], timeout: 5)
+        XCTAssertEqual(appState.availableWallets.map(\.publicId), ["wallet-1"])
+        XCTAssertEqual(appState.selectedWalletPublicId, "wallet-1")
+        XCTAssertEqual(appState.committedWalletPublicId, "wallet-1")
+        XCTAssertEqual(auth.requestedWallets, ["wallet-1"])
+    }
+
     func testCheckOrdersNeedsTheOrdersTabAndReadOrders() {
         XCTAssertTrue(MainTabView.canCheckOrders(availableTabs: ["home", "orders"], hasReadOrders: true))
         XCTAssertFalse(MainTabView.canCheckOrders(availableTabs: ["home"], hasReadOrders: true))
@@ -295,6 +361,24 @@ private final class RecordingWalletScoper: WalletScopeSelecting {
 
     func selectActiveWallet(_ publicId: String) async -> Bool {
         requested.append(publicId)
+        return true
+    }
+}
+
+/// Limits ``MainTabView`` to the Alerts tab (which hosts no ``WalletPicker``)
+/// and records ``SessionWalletScope`` scoping requests.
+@MainActor
+private final class MainTabViewTestAuthService: AuthService {
+    var requestedWallets: [String] = []
+    var onSelectWallet: ((String) -> Void)?
+
+    override func canAccess(_ resource: String) -> Bool {
+        return resource == "notifications"
+    }
+
+    override func selectActiveWallet(_ publicId: String) async -> Bool {
+        requestedWallets.append(publicId)
+        onSelectWallet?(publicId)
         return true
     }
 }

@@ -51,11 +51,11 @@ final class OrdersWalletPickerTests: XCTestCase {
     }
 
     /// Switching the wallet from Orders scopes the backend first, then
-    /// changes the selection; the hosted Orders screen reloads and the
-    /// list shows only the new wallet's rows (plus ownerless rows).
+    /// changes the selection; the hosted Orders screen's `.task(id:)`
+    /// restarts and runs a new fetch for the new wallet.
     func testSwitchingWalletInOrdersRescopesTheOrderList() async throws {
         let api = MockAPIClient()
-        let counter = FetchCounter()
+        let fetchLog = FetchWalletLog()
         let reloaded = expectation(description: "Orders reloads after the wallet switch")
         reloaded.assertForOverFulfill = false
         let firstLoad = expectation(description: "first Orders load")
@@ -65,24 +65,26 @@ final class OrdersWalletPickerTests: XCTestCase {
             Self.order("o-b", wallet: "w-b"),
             Self.order("o-legacy", wallet: nil),
         ]
+        let appState = try makeAppState(api: api)
+        appState.availableWallets = [Self.wallet("w-a"), Self.wallet("w-b")]
+        appState.selectedWalletPublicId = "w-a"
         api.fetchOrdersHandler = {
-            let count = counter.next()
+            let selected = await MainActor.run { appState.selectedWalletPublicId }
+            let count = fetchLog.record(selected)
             if count == 1 { firstLoad.fulfill() }
-            if count >= 2 { reloaded.fulfill() }
+            if count >= 2 && selected == "w-b" { reloaded.fulfill() }
             return orders
         }
         api.fetchExecutionsHandler = { [] }
         api.fetchWalletsHandler = { throw APIError.httpError(503) }
-        let appState = try makeAppState(api: api)
-        appState.availableWallets = [Self.wallet("w-a"), Self.wallet("w-b")]
-        appState.selectedWalletPublicId = "w-a"
 
-        _ = try host(OrdersView(), appState: appState)
+        let root = try host(OrdersView(), appState: appState)
         await fulfillment(of: [firstLoad], timeout: 5)
-
-        let ordersViewModel = OrdersViewModel(api: api, appState: appState)
-        await ordersViewModel.load()
-        XCTAssertEqual(ordersViewModel.filteredOpen.map(\.publicId), ["o-a", "o-legacy"])
+        XCTAssertEqual(fetchLog.recordedWallets, ["w-a"])
+        XCTAssertEqual(
+            OrdersViewModel.filterOpen(orders: orders, selectedWalletPublicId: appState.selectedWalletPublicId).map(\.publicId),
+            ["o-a", "o-legacy"]
+        )
 
         let picker = WalletPickerViewModel(api: api, appState: appState)
         let scoper = RecordingScoper(result: true)
@@ -92,8 +94,13 @@ final class OrdersWalletPickerTests: XCTestCase {
         XCTAssertEqual(scoper.requestedWalletIds, ["w-b"])
         XCTAssertEqual(appState.selectedWalletPublicId, "w-b")
         XCTAssertEqual(appState.committedWalletPublicId, "w-b")
-        XCTAssertEqual(ordersViewModel.filteredOpen.map(\.publicId), ["o-b", "o-legacy"])
         await fulfillment(of: [reloaded], timeout: 5)
+        XCTAssertEqual(fetchLog.recordedWallets, ["w-a", "w-b"])
+        XCTAssertEqual(
+            OrdersViewModel.filterOpen(orders: orders, selectedWalletPublicId: appState.selectedWalletPublicId).map(\.publicId),
+            ["o-b", "o-legacy"]
+        )
+        XCTAssertNotNil(root.window)
     }
 
     /// A switch the backend refuses leaves Orders on the current wallet:
@@ -224,11 +231,21 @@ final class OrdersWalletPickerTests: XCTestCase {
     }
 }
 
-/// Counts stubbed fetches from inside a `@Sendable` handler.
-private final class FetchCounter: @unchecked Sendable {
+/// Records the selected wallet active during each stubbed orders fetch.
+private final class FetchWalletLog: @unchecked Sendable {
     private let lock = NSLock()
-    private var count = 0
-    func next() -> Int { lock.withLock { count += 1; return count } }
+    private var wallets: [String?] = []
+
+    func record(_ wallet: String?) -> Int {
+        lock.withLock {
+            wallets.append(wallet)
+            return wallets.count
+        }
+    }
+
+    var recordedWallets: [String?] {
+        lock.withLock { wallets }
+    }
 }
 
 /// Records the wallet ids a manual pick asks the backend to scope to and
