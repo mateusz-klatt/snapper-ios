@@ -171,9 +171,10 @@ struct UnresolvedOrder: Equatable, Sendable {
     let issue: Issue?
 }
 
-/// The process-wide order state machine (snapper-ios #258, plan
+/// The process-wide order state machine (snapper-ios #258, #270; plan
 /// sections 3.3 to 3.7): write-ahead Send, Retry, Dismiss, recovery and
-/// the create gate, over ``PendingOrderStore``.
+/// the create gate for new orders and position reduce/close, over
+/// ``PendingOrderStore``.
 ///
 /// - **Send** (Confirm): claim the namespace, ``reserveIfEmpty`` (a
 ///   durable write; a failure sends nothing), send the token under the
@@ -365,11 +366,9 @@ final class OrderSubmitter {
             wire: review.wire,
             createdAt: now()
         )
-        return await detached { submitter in
-            await submitter.claimed(PendingOrderNamespace(record: record)) { submitter in
-                await submitter.performFirstSend(record)
-            } ?? .blocked
-        }
+        return await runClaimed(PendingOrderNamespace(record: record)) { submitter in
+            await submitter.performFirstSend(record)
+        } ?? .blocked
     }
 
     private func performFirstSend(_ record: PendingOrderRecord) async -> OrderSendResult {
@@ -400,11 +399,9 @@ final class OrderSubmitter {
         }
         let namespace = live.namespace
         issues[namespace] = nil
-        return await detached { submitter in
-            await submitter.claimed(namespace) { submitter in
-                await submitter.performRetry(record, namespace: namespace)
-            } ?? .blocked
-        }
+        return await runClaimed(namespace) { submitter in
+            await submitter.performRetry(record, namespace: namespace)
+        } ?? .blocked
     }
 
     private func performRetry(_ record: PendingOrderRecord, namespace: PendingOrderNamespace) async -> OrderSendResult {
@@ -509,11 +506,9 @@ final class OrderSubmitter {
         }
         let recovery = recoveries[namespace]
         issues[namespace] = nil
-        return await detached { submitter in
-            await submitter.claimed(namespace) { submitter in
-                await submitter.performAcknowledge(namespace, slot: slot, recovery: recovery)
-            } ?? false
-        }
+        return await runClaimed(namespace) { submitter in
+            await submitter.performAcknowledge(namespace, slot: slot, recovery: recovery)
+        } ?? false
     }
 
     private func performAcknowledge(
@@ -704,26 +699,28 @@ final class OrderSubmitter {
         publish(namespace, state)
     }
 
-    /// Run ``work`` holding the store's claim on ``namespace`` and
-    /// marking it in flight; `nil` when another caller holds the claim.
-    private func claimed<T: Sendable>(
-        _ namespace: PendingOrderNamespace,
-        _ work: (OrderSubmitter) async -> T
-    ) async -> T? {
-        guard !inFlight.contains(namespace), await store.claim(namespace) else { return nil }
-        inFlight.insert(namespace)
-        let result = await work(self)
-        inFlight.remove(namespace)
-        await store.release(namespace)
-        return result
-    }
-
-    /// Run ``work`` in an unstructured task this object owns, so the
-    /// caller's cancellation (a dismissed sheet, a torn-down view) never
+    /// Mark ``namespace`` in flight synchronously on the main actor, then
+    /// run ``work`` in an unstructured task owned by this object while
+    /// holding the store's cross-instance claim. Returns `nil` when
+    /// another caller on this instance or another instance holds the
+    /// namespace. Because the work task is unstructured, caller
+    /// cancellation (a dismissed sheet, a torn-down view) never
     /// interrupts a write-ahead, a send or its settle.
-    private func detached<T: Sendable>(_ work: @escaping @MainActor (OrderSubmitter) async -> T) async -> T {
+    private func runClaimed<T: Sendable>(
+        _ namespace: PendingOrderNamespace,
+        _ work: @escaping @MainActor (OrderSubmitter) async -> T
+    ) async -> T? {
+        guard !inFlight.contains(namespace) else { return nil }
+        inFlight.insert(namespace)
         let task = Task { @MainActor in
-            await work(self)
+            guard await self.store.claim(namespace) else {
+                self.inFlight.remove(namespace)
+                return Optional<T>.none
+            }
+            let result = await work(self)
+            await self.store.release(namespace)
+            self.inFlight.remove(namespace)
+            return Optional.some(result)
         }
         return await task.value
     }

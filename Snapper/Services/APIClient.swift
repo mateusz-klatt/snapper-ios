@@ -608,23 +608,6 @@ final class APIClient: Sendable, APIClientProtocol {
         return envelope.payload
     }
 
-    /// Submit a manual order via the existing ``POST /api/orders``
-    /// route.
-    ///
-    /// Used by ``PositionsView`` to fire reduce / close actions and
-    /// by ``NewOrderSheet`` to enter fresh orders — the caller
-    /// builds a ``CreateOrderCommand`` from ``EnvelopeMinter``.
-    /// Backend routes into the existing trade-command machinery; the
-    /// response carries the spawned ``ExecutionPlanData`` so the UI
-    /// can confirm the submission succeeded.
-    func createOrder(command: CreateOrderCommand) async throws -> ExecutionPlanResponse {
-        return try await request(
-            endpoint: AppConfig.Endpoints.orders,
-            method: "POST",
-            body: command
-        )
-    }
-
     /// Send a durably persisted create to ``POST /api/orders`` and
     /// report what came back without interpreting it; see
     /// ``CreateOrderClassifier/classifyCreate(_:isRetry:)``.
@@ -633,7 +616,9 @@ final class APIClient: Sendable, APIClientProtocol {
     /// write, and is spent here: one token is one logical attempt (its
     /// internal 401 replay included), and a spent token sends nothing
     /// (``CreateTransportFailure/notSent``); another attempt needs
-    /// ``PendingOrderStore/rearm(_:key:)``.
+    /// ``PendingOrderStore/rearm(_:key:)``. Every order path — new
+    /// orders and position reduce/close — goes through this single
+    /// entry point.
     ///
     /// ``pin`` is the session the record was reserved under. Nothing is
     /// sent unless its backend normalizes to the record's namespace and,
@@ -644,8 +629,7 @@ final class APIClient: Sendable, APIClientProtocol {
     /// another user's credentials. The request goes to the normalized
     /// backend the slot is keyed on, with the Cookie header captured in
     /// that same step, the stored bytes as its body and no redirect
-    /// followed. ``createOrder(command:)`` stays for the paths that do
-    /// not persist an intent yet.
+    /// followed.
     func createOrder(_ create: DurableCreate, pin: SessionPin) async -> CreateAttempt {
         guard create.consume(),
               PendingOrderNamespace.normalizedBackend(pin.baseURL) == create.namespace.backend else {

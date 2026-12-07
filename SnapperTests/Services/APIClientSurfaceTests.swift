@@ -4,6 +4,7 @@ import XCTest
 final class APIClientSurfaceTests: XCTestCase {
 
     private var mockSession: URLSession!
+    private var fakeAuth: FakeAuthService!
     private var apiClient: APIClient!
     private var requests: RequestRecorder!
 
@@ -12,12 +13,15 @@ final class APIClientSurfaceTests: XCTestCase {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockURLProtocol.self]
         mockSession = URLSession(configuration: configuration)
-        apiClient = APIClient(session: mockSession, authService: FakeAuthService(nextToken: "fresh-token"))
+        fakeAuth = FakeAuthService(nextToken: "fresh-token")
+        fakeAuth.replaceSessionPin(SessionPin(epoch: 1, generation: 1, baseURL: AppConfig.apiBaseURL))
+        apiClient = APIClient(session: mockSession, authService: fakeAuth)
         requests = RequestRecorder()
     }
 
     override func tearDown() {
         apiClient = nil
+        fakeAuth = nil
         mockSession = nil
         requests = nil
         MockURLProtocol.requestHandler = nil
@@ -40,7 +44,9 @@ final class APIClientSurfaceTests: XCTestCase {
         _ = try await apiClient.fetchExecutions()
         _ = try await apiClient.fetchWallets()
         _ = try await apiClient.fetchOperators()
-        _ = try await apiClient.createOrder(command: Self.createOrderCommand())
+        await fakeAuth.setCurrentIdentity("user-1")
+        let durableOrder = try await Self.durableCreate(baseURL: fakeAuth.currentPin.baseURL)
+        _ = await apiClient.createOrder(durableOrder, pin: fakeAuth.currentPin)
         _ = try await apiClient.cancelOrder(planPublicId: "plan/1", reason: "user requested")
         _ = try await apiClient.createBracket(command: Self.bracketCommand())
         _ = try await apiClient.createTrailingStop(command: Self.trailingStopCommand())
@@ -1127,6 +1133,35 @@ final class APIClientSurfaceTests: XCTestCase {
                 "groups": []
             ]
         ]
+    }
+
+    private static func durableCreate(baseURL: String) async throws -> DurableCreate {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("APIClientSurfaceTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = PendingOrderStore(
+            root: directory.appendingPathComponent("Application Support", isDirectory: true),
+            anchor: directory,
+            protect: { _ in }
+        )
+        let namespace = try XCTUnwrap(PendingOrderNamespace(baseURL: baseURL, identity: "user-1"))
+        let record = PendingOrderRecord(
+            namespace: namespace,
+            scope: PendingOrderRecord.Scope(
+                username: "viewer",
+                delegate: nil,
+                desk: "desk-1",
+                wallet: "wallet-1",
+                walletLabel: "Main",
+                permissions: ["read:orders", "create:orders"]
+            ),
+            idempotencyKey: "idem-1",
+            wire: try OrderWire.encode(createOrderCommand()),
+            createdAt: Date(timeIntervalSince1970: 0)
+        )
+        let reserved = try await store.reserveIfEmpty(record)
+        return try XCTUnwrap(reserved)
     }
 
     private static func createOrderCommand() -> CreateOrderCommand {

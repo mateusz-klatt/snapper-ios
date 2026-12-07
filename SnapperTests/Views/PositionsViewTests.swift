@@ -406,7 +406,31 @@ final class PositionsViewTests: XCTestCase {
         XCTAssertEqual(command.payload.instrument, "BTC-USD")
         XCTAssertEqual(command.payload.instrumentPublicId, "inst-1")
         XCTAssertEqual(command.payload.walletPublicId, "wallet-a")
+        XCTAssertEqual(command.payload.idempotencyKey?.isEmpty, false, "Reduce commands must carry a non-empty idempotency key")
         XCTAssertEqual(command.type, "create_order_command")
+    }
+
+    func testMakeReduceCommandStampsExplicitIdempotencyKeyAndRejectsInvalidInputs() {
+        let position = makePosition(publicId: "p-key", walletPublicId: "wallet-a", quantity: 1.0)
+        let command = PositionsViewModel.makeReduceCommand(
+            position: position,
+            quantity: 0.5,
+            idempotencyKey: "reduce-key-270",
+            provenance: Self.fixedProvenance
+        )
+        XCTAssertEqual(command?.payload.idempotencyKey, "reduce-key-270")
+        XCTAssertNil(PositionsViewModel.makeReduceCommand(
+            position: position,
+            quantity: 0.5,
+            idempotencyKey: "",
+            provenance: Self.fixedProvenance
+        ))
+        XCTAssertNil(PositionsViewModel.makeReduceCommand(
+            position: position,
+            quantity: 0,
+            idempotencyKey: "reduce-key-270",
+            provenance: Self.fixedProvenance
+        ))
     }
 
     func testMakeReduceCommandShortPositionFiresBuy() {
