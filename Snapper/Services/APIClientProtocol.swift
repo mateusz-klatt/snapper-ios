@@ -46,7 +46,6 @@ protocol APIClientProtocol: Sendable {
         valuationCcy: String
     ) async throws -> PnlSeriesData
 
-    func createOrder(command: CreateOrderCommand) async throws -> ExecutionPlanResponse
     func createOrder(_ create: DurableCreate, pin: SessionPin) async -> CreateAttempt
     func cancelOrder(planPublicId: String, reason: String?) async throws -> ExecutionPlanResponse
     func createBracket(command: BracketCreateCommand) async throws -> ExecutionPlanResponse

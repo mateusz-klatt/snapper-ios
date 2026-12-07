@@ -401,26 +401,6 @@ final class APIClientOrderWireTests: XCTestCase {
         }
     }
 
-    func testTheCommandOverloadStillEncodes() async throws {
-        let client = APIClient(session: session, authService: FakeAuthService())
-        let recorder = recorder
-        MockURLProtocol.requestHandler = { request in
-            recorder.record(request)
-            return Self.answer(201, PendingOrderFixture.createdBody)
-        }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let command = try decoder.decode(CreateOrderCommand.self, from: PendingOrderFixture.wire())
-
-        _ = try await client.createOrder(command: command)
-
-        let body = try XCTUnwrap(recorder.bodies.first)
-        XCTAssertNotEqual(body, PendingOrderFixture.wire(), "The command path re-encodes; only the persisted path is byte-exact.")
-        XCTAssertEqual(recorder.handlesCookies, [true], "The command path keeps URLSession's cookie handling.")
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
-        XCTAssertEqual((json["payload"] as? [String: Any])?["idempotency_key"] as? String, "key-1")
-    }
-
     /// A real socket, because a ``URLProtocol`` stub bypasses
     /// URLSession's redirect machinery: a same-origin 307 to another path
     /// (another backend on the same host) must not be followed, and the

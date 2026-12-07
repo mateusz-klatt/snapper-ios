@@ -22,9 +22,11 @@ final class PositionsViewModel {
     var isLoading: Bool = false
     var loadError: APIError?
     var submitError: String?
+    private(set) var isSubmittingReduce: Bool = false
 
     @ObservationIgnored private var observationTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var liveReloadTask: Task<Void, Never>?
+    @ObservationIgnored private var lastReduceToken: Int = 0
 
     /// Observation-window debounce. 250ms picked to match
     /// ``OrdersViewModel.liveReloadDebounceNanos``; positions
@@ -34,15 +36,18 @@ final class PositionsViewModel {
 
     private let api: APIClientProtocol
     private let appState: AppState
+    private let submitter: OrderSubmitter
 
     private let logger = AppLogger.make(category: "PositionsViewModel")
 
     init(
         api: APIClientProtocol = APIClient.shared,
-        appState: AppState = .shared
+        appState: AppState = .shared,
+        submitter: OrderSubmitter = .shared
     ) {
         self.api = api
         self.appState = appState
+        self.submitter = submitter
     }
 
     /// Begin observing ``WSState.lastExecution`` for debounced REST
@@ -104,20 +109,119 @@ final class PositionsViewModel {
         }
     }
 
-    @discardableResult
-    func submitMarketReduce(position: PositionSnapshot, quantity: Double) async -> Bool {
-        guard let command = Self.makeReduceCommand(position: position, quantity: quantity) else {
-            logger.error("Refusing to submit reduce/close: position missing instrument or wallet public id")
-            submitError = LocaleStrings.localized("positions.error.missingIdentifiers", in: appState.locale.catalogLanguage)
+    /// Whether a reduce or close order may start for ``position`` in the
+    /// current session: the position has valid identifiers and non-zero
+    /// size, its wallet is the session's verified active wallet, no
+    /// reduce/close is already running on this view model, and the
+    /// ``OrderSubmitter`` create gate is open.
+    func canBeginReduce(for position: PositionSnapshot) -> Bool {
+        guard !isSubmittingReduce,
+              Self.canSubmitReduce(position: position),
+              let walletId = position.walletPublicId,
+              let session = submitter.currentSession(),
+              !session.scope.wallet.isEmpty,
+              session.scope.wallet == walletId else {
             return false
         }
-        do {
-            _ = try await api.createOrder(command: command)
+        return submitter.canStartCreate
+    }
+
+    /// Close ``position`` in full via a reduce-only market order routed
+    /// through ``OrderSubmitter``.
+    @discardableResult
+    func submitClose(
+        position: PositionSnapshot,
+        idempotencyKey: String = UUID().uuidString,
+        provenance: EnvelopeMinter.Provenance? = nil
+    ) async -> Bool {
+        await submitMarketReduce(
+            position: position,
+            quantity: abs(position.quantity),
+            idempotencyKey: idempotencyKey,
+            provenance: provenance
+        )
+    }
+
+    /// Submit a reduce-only market order (partial reduce or full close)
+    /// through ``OrderSubmitter`` (snapper-ios #270): write-ahead reserve
+    /// in the namespace's single slot, body-carried ``idempotency_key``,
+    /// session/scope/wallet verification, and banner hand-over on an
+    /// unknown, 409 or parked outcome.
+    ///
+    /// A result is published only while the session's namespace is still
+    /// the one the order was initiated in; the submitter settles the
+    /// persisted record under its captured namespace either way.
+    @discardableResult
+    func submitMarketReduce(
+        position: PositionSnapshot,
+        quantity: Double,
+        idempotencyKey: String = UUID().uuidString,
+        provenance: EnvelopeMinter.Provenance? = nil
+    ) async -> Bool {
+        let language = appState.locale.catalogLanguage
+        guard
+            let walletId = position.walletPublicId, !walletId.isEmpty,
+            let instrumentId = position.instrumentPublicId, !instrumentId.isEmpty
+        else {
+            logger.error("Refusing to submit reduce/close: position missing instrument or wallet public id")
+            submitError = LocaleStrings.localized("positions.error.missingIdentifiers", in: language)
+            return false
+        }
+        guard abs(position.quantity) > 1e-12, quantity.isFinite, quantity > 0, !instrumentId.isEmpty else {
+            submitError = LocaleStrings.localized("trading.order.error.invalidQuantity", in: language)
+            return false
+        }
+        guard !isSubmittingReduce,
+              let session = submitter.currentSession(),
+              !session.scope.wallet.isEmpty,
+              session.scope.wallet == walletId,
+              submitter.canStartCreate else {
+            submitError = LocaleStrings.localized("trading.order.error.blocked", in: language)
+            return false
+        }
+        guard let command = Self.makeReduceCommand(
+            position: position,
+            quantity: quantity,
+            idempotencyKey: idempotencyKey,
+            provenance: provenance
+        ),
+        let wire = try? OrderWire.encode(command) else {
+            submitError = LocaleStrings.localized("trading.order.error.saveFailed", in: language)
+            return false
+        }
+        lastReduceToken += 1
+        let review = OrderReview(
+            token: lastReduceToken,
+            body: command.payload,
+            wire: wire,
+            session: session
+        )
+        submitError = nil
+        isSubmittingReduce = true
+        defer { isSubmittingReduce = false }
+        let result = await submitter.send(review)
+        guard submitter.isCurrent(review.session.namespace) else { return false }
+        switch result {
+        case .created:
             await load()
             return true
-        } catch {
-            logger.error("Failed to submit reduce/close: \(error.localizedDescription, privacy: .public)")
-            submitError = LocaleStrings.localized("trading.order.error.submitFailed", in: appState.locale.catalogLanguage)
+        case .alreadySubmitted, .unknown, .notSent:
+            return true
+        case .rejected(let statusCode, let message):
+            logger.error("Reduce/close rejected with status \(statusCode, privacy: .public)")
+            guard submitter.canStartCreate else {
+                return true
+            }
+            submitError = OrdersViewModel.rejectionMessage(message, language: language)
+            return false
+        case .saveFailed(let storageUnsupported):
+            submitError = LocaleStrings.localized(
+                storageUnsupported ? "trading.order.error.storageUnsupported" : "trading.order.error.saveFailed",
+                in: language
+            )
+            return false
+        case .blocked:
+            submitError = LocaleStrings.localized("trading.order.error.blocked", in: language)
             return false
         }
     }
@@ -242,14 +346,18 @@ final class PositionsViewModel {
     }
 
     /// Build the iOS-side `CreateOrderCommand` envelope for a
-    /// reduce-only market order on the given position.
+    /// reduce-only market order on the given position, carrying a
+    /// non-empty ``idempotencyKey``.
     @MainActor
     static func makeReduceCommand(
         position: PositionSnapshot,
         quantity: Double,
+        idempotencyKey: String = UUID().uuidString,
         provenance: EnvelopeMinter.Provenance? = nil
     ) -> CreateOrderCommand? {
         guard
+            !idempotencyKey.isEmpty,
+            quantity.isFinite, quantity > 0,
             let walletId = position.walletPublicId, !walletId.isEmpty,
             let instrumentId = position.instrumentPublicId, !instrumentId.isEmpty
         else {
@@ -280,7 +388,7 @@ final class PositionsViewModel {
                 reduceOnly: true,
                 walletPublicId: walletId,
                 operatorPublicId: nil,
-                idempotencyKey: nil,
+                idempotencyKey: idempotencyKey,
                 aiReviewPublicId: nil
             )
         )
