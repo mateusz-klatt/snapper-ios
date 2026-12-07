@@ -77,8 +77,14 @@ final class AppState {
     private(set) var walletScopeCommitVersion: UInt64 = 0
 
     /// In-flight automatic scope operations, keyed by target wallet.
+    /// Each flight carries the attempt number it was started with, so a
+    /// finished flight frees only its own slot.
     @ObservationIgnored
-    private var automaticScopes: [String: Task<Bool, Never>] = [:]
+    private var automaticScopes: [String: (attempt: UInt64, task: Task<Bool, Never>)] = [:]
+
+    /// Number of automatic scope flights started so far.
+    @ObservationIgnored
+    private var automaticScopeAttempts: UInt64 = 0
 
     /// Version of the shared wallet list. A wallet eviction or a session
     /// change increments it. A wallet load records the version before
@@ -122,22 +128,96 @@ final class AppState {
     /// Single-flight automatic scope to `publicId`. A second caller for
     /// the same target awaits the request that is already in flight and
     /// does not send its own. Rejected wallets are refused without a
-    /// request. A success is recorded as the committed selection.
+    /// request.
+    ///
+    /// The outcome is applied once, inside the shared flight, in the same
+    /// main-actor step in which the request returns: the slot is freed,
+    /// a success is recorded as the committed selection, and a failure
+    /// runs ``rollBackFailedAutomaticScope(_:scoper:sessionAtStart:commitsAtStart:)``.
+    /// Callers that awaited the flight only read its result. A waiter
+    /// that resumes late, after a newer flight for the same wallet has
+    /// started, therefore cannot roll back the selection that the newer
+    /// flight is scoping, and a retry that starts after the failure
+    /// never joins the finished flight.
     func scopeAutomatically(to publicId: String, using scoper: WalletScopeSelecting) async -> Bool {
         guard !rejectedWalletIds.contains(publicId) else { return false }
         if let inFlight = automaticScopes[publicId] {
-            return await inFlight.value
+            return await inFlight.task.value
         }
-        let task = Task { @MainActor in await scoper.selectActiveWallet(publicId) }
-        automaticScopes[publicId] = task
-        let succeeded = await task.value
-        if automaticScopes[publicId] == task {
-            automaticScopes[publicId] = nil
+        automaticScopeAttempts &+= 1
+        let attempt = automaticScopeAttempts
+        let sessionAtStart = walletSessionVersion
+        let commitsAtStart = walletScopeCommitVersion
+        let task = Task { @MainActor in
+            let succeeded = await scoper.selectActiveWallet(publicId)
+            if automaticScopes[publicId]?.attempt == attempt {
+                automaticScopes[publicId] = nil
+            }
+            if succeeded {
+                recordCommittedWalletScope(publicId)
+            } else {
+                rollBackFailedAutomaticScope(
+                    publicId,
+                    scoper: scoper,
+                    sessionAtStart: sessionAtStart,
+                    commitsAtStart: commitsAtStart
+                )
+            }
+            return succeeded
         }
-        if succeeded {
-            recordCommittedWalletScope(publicId)
+        automaticScopes[publicId] = (attempt, task)
+        return await task.value
+    }
+
+    /// Roll a failed automatic scope back to the last committed
+    /// selection if that wallet is still visible, and clear the
+    /// selection otherwise.
+    ///
+    /// The rollback is skipped when the session was torn down or changed
+    /// (login or logout), when the selection moved away from `publicId`
+    /// while the request was in flight, or when another scope succeeded
+    /// after this flight started. In each case the failure says nothing
+    /// about the current selection. For example, a 401 logout empties
+    /// the wallet list, and a rollback would then delete a valid saved
+    /// preference.
+    private func rollBackFailedAutomaticScope(
+        _ publicId: String,
+        scoper: WalletScopeSelecting,
+        sessionAtStart: UInt64,
+        commitsAtStart: UInt64
+    ) {
+        guard scoper.hasActiveWalletSession,
+              walletSessionVersion == sessionAtStart,
+              walletScopeCommitVersion == commitsAtStart,
+              selectedWalletPublicId == publicId else {
+            return
         }
-        return succeeded
+        let committedIsVisible = committedWalletPublicId.map { id in
+            availableWallets.contains(where: { $0.publicId == id })
+        } ?? false
+        selectedWalletPublicId = committedIsVisible ? committedWalletPublicId : nil
+    }
+
+    /// Seed the wallet cache for a screen that needs the wallet catalog
+    /// (the device-preference editor) when nothing has populated it yet.
+    ///
+    /// The response is dropped when an eviction or a session change
+    /// happened while it was in flight, and also when the cache was
+    /// populated in the meantime (for example by the wallet picker). A
+    /// late seed must not replace a fresher list: a list without the
+    /// selected wallet would leave the P&L request key unchanged, so the
+    /// P&L screen would keep hiding a result it already has. Fetch
+    /// errors are logged and otherwise ignored.
+    func seedWalletCatalogIfEmpty(using api: APIClientProtocol) async {
+        guard availableWallets.isEmpty else { return }
+        let versionAtStart = walletListVersion
+        do {
+            let wallets = try await api.fetchWallets()
+            guard walletListVersion == versionAtStart, availableWallets.isEmpty else { return }
+            availableWallets = wallets
+        } catch {
+            logger.info("Wallet catalog refresh skipped: \(error.localizedDescription)")
+        }
     }
 
     /// Clear the cached wallet list when the session changes (login or

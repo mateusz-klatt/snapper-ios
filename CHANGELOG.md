@@ -13,6 +13,16 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   selected wallet. This matches Android. A wallet that is no longer visible is
   never sent to the backend (#243).
 
+### Fixed
+
+- A failed automatic wallet scope is rolled back once, when its request
+  returns. A wallet picker that finishes waiting late no longer clears the
+  selection while a newer attempt for the same wallet is running, and a retry
+  always sends a new request (#247).
+- Opening the alert override editor no longer replaces a wallet list that the
+  wallet picker loaded in the meantime, so the P&L chart no longer stays on its
+  spinner after the data has arrived (#247).
+
 ## [4.0.3] — 2026-12-07
 
 ### Added
