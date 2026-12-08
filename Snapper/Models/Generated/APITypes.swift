@@ -6953,6 +6953,68 @@ struct UserAlertDefaultResponse: Codable, Sendable {
     }
 }
 
+struct UserDirectoryProfile: Codable, Sendable {
+    let type: String?
+    let sequenceId: Int
+    let publicId: String
+    let timestamp: Date
+    let sessionId: String
+    let topic: String?
+    let username: String
+    let email: String?
+    let role: UserRole
+    let isActive: Bool?
+    let createdAt: Date
+    let operatorPublicIds: [String]?
+    let primaryOperatorPublicId: String?
+    let activeWalletPublicId: String?
+    let defaultLanguage: String?
+    let effectivePermissions: [Permission]?
+    let hasActiveDelegateRegistration: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case sequenceId = "sequence_id"
+        case publicId = "public_id"
+        case timestamp
+        case sessionId = "session_id"
+        case topic
+        case username
+        case email
+        case role
+        case isActive = "is_active"
+        case createdAt = "created_at"
+        case operatorPublicIds = "operator_public_ids"
+        case primaryOperatorPublicId = "primary_operator_public_id"
+        case activeWalletPublicId = "active_wallet_public_id"
+        case defaultLanguage = "default_language"
+        case effectivePermissions = "effective_permissions"
+        case hasActiveDelegateRegistration = "has_active_delegate_registration"
+    }
+}
+
+struct UserDirectoryResponse: Codable, Sendable {
+    let type: String?
+    let sequenceId: Int
+    let publicId: String
+    let timestamp: Date
+    let sessionId: String
+    let topic: String?
+    let payload: [UserDirectoryProfile]
+    let count: Int
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case sequenceId = "sequence_id"
+        case publicId = "public_id"
+        case timestamp
+        case sessionId = "session_id"
+        case topic
+        case payload
+        case count
+    }
+}
+
 struct UserListResponse: Codable, Sendable {
     let type: String?
     let sequenceId: Int
