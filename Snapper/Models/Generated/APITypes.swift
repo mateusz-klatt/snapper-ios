@@ -2563,6 +2563,7 @@ struct DelegateListResponse: Codable, Sendable {
     let topic: String?
     let payload: [DelegateRead]
     let count: Int
+    let activeLimit: Int?
 
     enum CodingKeys: String, CodingKey {
         case type
@@ -2573,6 +2574,7 @@ struct DelegateListResponse: Codable, Sendable {
         case topic
         case payload
         case count
+        case activeLimit = "active_limit"
     }
 }
 
@@ -5818,6 +5820,30 @@ struct ResearcherCreatedResponse: Codable, Sendable {
     }
 }
 
+struct ResearcherListResponse: Codable, Sendable {
+    let type: String?
+    let sequenceId: Int
+    let publicId: String
+    let timestamp: Date
+    let sessionId: String
+    let topic: String?
+    let payload: [ResearcherRead]
+    let count: Int
+    let activeLimit: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case sequenceId = "sequence_id"
+        case publicId = "public_id"
+        case timestamp
+        case sessionId = "session_id"
+        case topic
+        case payload
+        case count
+        case activeLimit = "active_limit"
+    }
+}
+
 struct ResearcherRead: Codable, Sendable {
     let publicId: String
     let username: String
@@ -5825,6 +5851,7 @@ struct ResearcherRead: Codable, Sendable {
     let createdByUserPublicId: String
     let createdAt: Date
     let isActive: Bool
+    let tokenExpiresAt: Date?
 
     enum CodingKeys: String, CodingKey {
         case publicId = "public_id"
@@ -5833,6 +5860,27 @@ struct ResearcherRead: Codable, Sendable {
         case createdByUserPublicId = "created_by_user_public_id"
         case createdAt = "created_at"
         case isActive = "is_active"
+        case tokenExpiresAt = "token_expires_at"
+    }
+}
+
+struct ResearcherResponse: Codable, Sendable {
+    let type: String?
+    let sequenceId: Int
+    let publicId: String
+    let timestamp: Date
+    let sessionId: String
+    let topic: String?
+    let payload: ResearcherRead
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case sequenceId = "sequence_id"
+        case publicId = "public_id"
+        case timestamp
+        case sessionId = "session_id"
+        case topic
+        case payload
     }
 }
 
@@ -7741,6 +7789,26 @@ struct ResearcherCreateRequest: Codable, Sendable {
 struct ResearcherCreateBody: Codable, Sendable {
     let label: String
     let permissions: [Permission]?
+}
+
+struct ResearcherDeactivateRequest: Codable, Sendable {
+    let type: String?
+    let sequenceId: Int
+    let publicId: String
+    let timestamp: Date
+    let sessionId: String
+    let topic: String?
+    let payload: DelegateDeactivateBody
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case sequenceId = "sequence_id"
+        case publicId = "public_id"
+        case timestamp
+        case sessionId = "session_id"
+        case topic
+        case payload
+    }
 }
 
 struct AiReviewDecisionCommand: Codable, Sendable {
