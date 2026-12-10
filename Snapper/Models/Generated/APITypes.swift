@@ -237,6 +237,13 @@ enum HealthCheckDataStatus: String, Codable, Sendable {
     case error
 }
 
+enum LiveHaltCancelResultOutcome: String, Codable, Sendable {
+    case requested
+    case pending
+    case failed
+    case unrequested
+}
+
 enum OrderDataExchange: String, Codable, Sendable {
     case paper
     case kraken
@@ -3597,6 +3604,70 @@ struct ListedCachedStatsResponse: Codable, Sendable {
         case sessionId = "session_id"
         case topic
         case payload
+    }
+}
+
+struct LiveHaltCancelResult: Codable, Sendable {
+    let targetCommandPublicId: String
+    let clientOrderId: String
+    let exchange: String
+    let instrument: String
+    let targetStatus: String
+    let cancelCommandPublicId: String?
+    let cancelStatus: String?
+    let cancelError: String?
+    let attempt: Int
+    let outcome: String
+
+    enum CodingKeys: String, CodingKey {
+        case targetCommandPublicId = "target_command_public_id"
+        case clientOrderId = "client_order_id"
+        case exchange
+        case instrument
+        case targetStatus = "target_status"
+        case cancelCommandPublicId = "cancel_command_public_id"
+        case cancelStatus = "cancel_status"
+        case cancelError = "cancel_error"
+        case attempt
+        case outcome
+    }
+}
+
+struct LiveHaltRequest: Codable, Sendable {
+    let reason: String
+}
+
+struct LiveHaltState: Codable, Sendable {
+    let latched: Bool
+    let latchPublicId: String?
+    let reason: String?
+    let actorKind: String?
+    let `actor`: String?
+    let latchedAt: Date?
+    let changedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case latched
+        case latchPublicId = "latch_public_id"
+        case reason
+        case actorKind = "actor_kind"
+        case `actor`
+        case latchedAt = "latched_at"
+        case changedAt = "changed_at"
+    }
+}
+
+struct LiveHaltSweepReport: Codable, Sendable {
+    let state: LiveHaltState
+    let alreadyLatched: Bool
+    let results: [LiveHaltCancelResult]
+    let sweepError: String?
+
+    enum CodingKeys: String, CodingKey {
+        case state
+        case alreadyLatched = "already_latched"
+        case results
+        case sweepError = "sweep_error"
     }
 }
 
