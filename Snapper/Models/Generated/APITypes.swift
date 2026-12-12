@@ -3694,10 +3694,12 @@ struct LiveHaltCancelResult: Codable, Sendable {
 
 struct LiveHaltResetRequest: Codable, Sendable {
     let reason: String
+    let overrideUnresolved: Bool?
     let episodeId: String
 
     enum CodingKeys: String, CodingKey {
         case reason
+        case overrideUnresolved = "override_unresolved"
         case episodeId = "episode_id"
     }
 }
