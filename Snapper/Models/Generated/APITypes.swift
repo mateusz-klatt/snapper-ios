@@ -6398,6 +6398,7 @@ struct SignalData: Codable, Sendable {
     let exchange: String
     let side: String
     let strength: Double
+    let maxCloseBaseQty: String?
     let reason: String
     let price: Double?
     let strategyName: String?
@@ -6427,6 +6428,7 @@ struct SignalData: Codable, Sendable {
         case exchange
         case side
         case strength
+        case maxCloseBaseQty = "max_close_base_qty"
         case reason
         case price
         case strategyName = "strategy_name"
