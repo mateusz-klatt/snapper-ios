@@ -765,6 +765,7 @@ struct OrderEventData: Codable, Sendable {
     let instrument: String
     let event: String
     let reason: String?
+    let cumulativeFilledQuantity: Double?
     let walletPublicId: String?
     let operatorPublicId: String?
     let userPublicId: String?
@@ -786,6 +787,7 @@ struct OrderEventData: Codable, Sendable {
         case instrument
         case event
         case reason
+        case cumulativeFilledQuantity = "cumulative_filled_quantity"
         case walletPublicId = "wallet_public_id"
         case operatorPublicId = "operator_public_id"
         case userPublicId = "user_public_id"
