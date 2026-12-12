@@ -54,6 +54,7 @@ final class SignalsViewModelTests: XCTestCase {
             exchange: exchange,
             side: side,
             strength: strength,
+            maxCloseBaseQty: nil,
             reason: reason,
             price: price,
             strategyName: strategyName,

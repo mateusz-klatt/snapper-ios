@@ -80,6 +80,7 @@ final class ProtocolAndBridgeTests: XCTestCase {
             exchange: "kraken",
             side: "buy",
             strength: 0.9,
+            maxCloseBaseQty: nil,
             reason: "fixture",
             price: nil,
             strategyName: nil,
