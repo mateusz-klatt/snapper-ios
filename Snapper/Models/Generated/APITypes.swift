@@ -420,6 +420,7 @@ enum UserAlertDefaultBodyAlertType: String, Codable, Sendable {
     case marginWarning = "margin_warning"
     case criticalSystemError = "critical_system_error"
     case drift
+    case liveHaltLatched = "live_halt_latched"
 }
 
 enum UserAlertDefaultBodyMinPriority: String, Codable, Sendable {
@@ -458,6 +459,7 @@ enum DeviceAlertPrefBodyAlertType: String, Codable, Sendable {
     case marginWarning = "margin_warning"
     case criticalSystemError = "critical_system_error"
     case drift
+    case liveHaltLatched = "live_halt_latched"
 }
 
 enum DeviceAlertPrefBodyMinPriority: String, Codable, Sendable {
@@ -3633,28 +3635,38 @@ struct LiveHaltCancelResult: Codable, Sendable {
     }
 }
 
-struct LiveHaltRequest: Codable, Sendable {
+struct LiveHaltResetRequest: Codable, Sendable {
     let reason: String
+    let episodeId: String
+
+    enum CodingKeys: String, CodingKey {
+        case reason
+        case episodeId = "episode_id"
+    }
 }
 
 struct LiveHaltState: Codable, Sendable {
     let latched: Bool
-    let latchPublicId: String?
-    let reason: String?
-    let actorKind: String?
-    let `actor`: String?
+    let episodeId: String?
+    let reason: String
+    let actorKind: String
+    let `actor`: String
     let latchedAt: Date?
-    let changedAt: Date?
+    let changedAt: Date
 
     enum CodingKeys: String, CodingKey {
         case latched
-        case latchPublicId = "latch_public_id"
+        case episodeId = "episode_id"
         case reason
         case actorKind = "actor_kind"
         case `actor`
         case latchedAt = "latched_at"
         case changedAt = "changed_at"
     }
+}
+
+struct LiveHaltStopRequest: Codable, Sendable {
+    let reason: String
 }
 
 struct LiveHaltSweepReport: Codable, Sendable {
