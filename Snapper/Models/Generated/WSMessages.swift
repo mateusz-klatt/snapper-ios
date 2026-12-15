@@ -28,6 +28,7 @@ enum AlertEventDataAlertType: String, Codable, Sendable {
     case marginWarning = "margin_warning"
     case criticalSystemError = "critical_system_error"
     case drift
+    case liveHaltLatched = "live_halt_latched"
 }
 
 enum AlertEventDataPriority: String, Codable, Sendable {
@@ -731,6 +732,7 @@ struct OrderCancelData: Codable, Sendable {
     let instrument: String
     let exchangeOrderId: String
     let clientOrderId: String
+    let commandPublicId: String?
     let walletPublicId: String?
     let operatorPublicId: String?
     let userPublicId: String?
@@ -746,6 +748,7 @@ struct OrderCancelData: Codable, Sendable {
         case instrument
         case exchangeOrderId = "exchange_order_id"
         case clientOrderId = "client_order_id"
+        case commandPublicId = "command_public_id"
         case walletPublicId = "wallet_public_id"
         case operatorPublicId = "operator_public_id"
         case userPublicId = "user_public_id"

@@ -231,10 +231,28 @@ enum ExecutionDataStatus: String, Codable, Sendable {
     case partial
 }
 
+enum HaltOpenPositionSide: String, Codable, Sendable {
+    case long
+    case short
+}
+
+enum HaltProtectionProtectiveCancelsState: String, Codable, Sendable {
+    case pending
+    case known
+    case unknown
+}
+
 enum HealthCheckDataStatus: String, Codable, Sendable {
     case healthy
     case warning
     case error
+}
+
+enum LiveHaltCancelResultOutcome: String, Codable, Sendable {
+    case requested
+    case pending
+    case failed
+    case unrequested
 }
 
 enum OrderDataExchange: String, Codable, Sendable {
@@ -413,6 +431,7 @@ enum UserAlertDefaultBodyAlertType: String, Codable, Sendable {
     case marginWarning = "margin_warning"
     case criticalSystemError = "critical_system_error"
     case drift
+    case liveHaltLatched = "live_halt_latched"
 }
 
 enum UserAlertDefaultBodyMinPriority: String, Codable, Sendable {
@@ -451,6 +470,7 @@ enum DeviceAlertPrefBodyAlertType: String, Codable, Sendable {
     case marginWarning = "margin_warning"
     case criticalSystemError = "critical_system_error"
     case drift
+    case liveHaltLatched = "live_halt_latched"
 }
 
 enum DeviceAlertPrefBodyMinPriority: String, Codable, Sendable {
@@ -3296,6 +3316,52 @@ struct HTTPValidationError: Codable, Sendable {
     let detail: [ValidationError]?
 }
 
+struct HaltOpenPosition: Codable, Sendable {
+    let walletPublicId: String
+    let instrument: String
+    let side: String
+    let quantity: Double
+
+    enum CodingKeys: String, CodingKey {
+        case walletPublicId = "wallet_public_id"
+        case instrument
+        case side
+        case quantity
+    }
+}
+
+struct HaltProtection: Codable, Sendable {
+    let protectiveCancelsState: String?
+    let cancelledProtectiveOrders: [HaltProtectiveCancel]?
+    let openPositions: [HaltOpenPosition]?
+
+    enum CodingKeys: String, CodingKey {
+        case protectiveCancelsState = "protective_cancels_state"
+        case cancelledProtectiveOrders = "cancelled_protective_orders"
+        case openPositions = "open_positions"
+    }
+}
+
+struct HaltProtectiveCancel: Codable, Sendable {
+    let walletPublicId: String?
+    let exchange: String
+    let instrument: String
+    let clientOrderId: String?
+    let exchangeOrderId: String?
+    let orderType: String
+    let reduceOnly: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case walletPublicId = "wallet_public_id"
+        case exchange
+        case instrument
+        case clientOrderId = "client_order_id"
+        case exchangeOrderId = "exchange_order_id"
+        case orderType = "order_type"
+        case reduceOnly = "reduce_only"
+    }
+}
+
 struct HandoverScopeGrantResponse: Codable, Sendable {
     let type: String?
     let sequenceId: Int
@@ -3597,6 +3663,84 @@ struct ListedCachedStatsResponse: Codable, Sendable {
         case sessionId = "session_id"
         case topic
         case payload
+    }
+}
+
+struct LiveHaltCancelResult: Codable, Sendable {
+    let targetCommandPublicId: String
+    let clientOrderId: String
+    let exchange: String
+    let instrument: String
+    let targetStatus: String
+    let cancelCommandPublicId: String?
+    let cancelStatus: String?
+    let cancelError: String?
+    let attempt: Int
+    let outcome: String
+
+    enum CodingKeys: String, CodingKey {
+        case targetCommandPublicId = "target_command_public_id"
+        case clientOrderId = "client_order_id"
+        case exchange
+        case instrument
+        case targetStatus = "target_status"
+        case cancelCommandPublicId = "cancel_command_public_id"
+        case cancelStatus = "cancel_status"
+        case cancelError = "cancel_error"
+        case attempt
+        case outcome
+    }
+}
+
+struct LiveHaltResetRequest: Codable, Sendable {
+    let reason: String
+    let overrideUnresolved: Bool?
+    let episodeId: String
+
+    enum CodingKeys: String, CodingKey {
+        case reason
+        case overrideUnresolved = "override_unresolved"
+        case episodeId = "episode_id"
+    }
+}
+
+struct LiveHaltState: Codable, Sendable {
+    let latched: Bool
+    let episodeId: String?
+    let reason: String
+    let actorKind: String
+    let `actor`: String
+    let latchedAt: Date?
+    let changedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case latched
+        case episodeId = "episode_id"
+        case reason
+        case actorKind = "actor_kind"
+        case `actor`
+        case latchedAt = "latched_at"
+        case changedAt = "changed_at"
+    }
+}
+
+struct LiveHaltStopRequest: Codable, Sendable {
+    let reason: String
+}
+
+struct LiveHaltSweepReport: Codable, Sendable {
+    let state: LiveHaltState
+    let alreadyLatched: Bool
+    let results: [LiveHaltCancelResult]
+    let sweepError: String?
+    let protection: HaltProtection?
+
+    enum CodingKeys: String, CodingKey {
+        case state
+        case alreadyLatched = "already_latched"
+        case results
+        case sweepError = "sweep_error"
+        case protection
     }
 }
 
