@@ -3702,11 +3702,13 @@ struct LiveHaltResetRequest: Codable, Sendable {
     let reason: String
     let overrideUnresolved: Bool?
     let episodeId: String
+    let releaseAnchorIds: [String]?
 
     enum CodingKeys: String, CodingKey {
         case reason
         case overrideUnresolved = "override_unresolved"
         case episodeId = "episode_id"
+        case releaseAnchorIds = "release_anchor_ids"
     }
 }
 
@@ -3754,13 +3756,13 @@ struct LiveLossFundingRequest: Codable, Sendable {
     let walletPublicId: String
     let reason: String
     let anchorId: String
-    let amountsEur: [String: String]
+    let ledgerIds: [String]
 
     enum CodingKeys: String, CodingKey {
         case walletPublicId = "wallet_public_id"
         case reason
         case anchorId = "anchor_id"
-        case amountsEur = "amounts_eur"
+        case ledgerIds = "ledger_ids"
     }
 }
 
@@ -3804,6 +3806,7 @@ struct LiveLossStatus: Codable, Sendable {
     let blindness: OutageStage
     let exposureBlock: String?
     let pendingFunding: [LossFundingStatus]
+    let otherAccountBudgets: [OtherAccountBudget]
 
     enum CodingKeys: String, CodingKey {
         case walletPublicId = "wallet_public_id"
@@ -3817,6 +3820,7 @@ struct LiveLossStatus: Codable, Sendable {
         case blindness
         case exposureBlock = "exposure_block"
         case pendingFunding = "pending_funding"
+        case otherAccountBudgets = "other_account_budgets"
     }
 }
 
@@ -3898,7 +3902,7 @@ struct LossFundingStatus: Codable, Sendable {
     let ledgerTime: Date
     let detectedAt: Date
     let proposedEur: String?
-    let minimumEur: String
+    let minimumEur: String?
 
     enum CodingKeys: String, CodingKey {
         case ledgerId = "ledger_id"
@@ -4497,6 +4501,16 @@ struct OrphanSweepResultData: Codable, Sendable {
         case topic
         case closedCount = "closed_count"
         case closedCycleIds = "closed_cycle_ids"
+    }
+}
+
+struct OtherAccountBudget: Codable, Sendable {
+    let accountId: String
+    let anchor: LossAnchorStatus
+
+    enum CodingKeys: String, CodingKey {
+        case accountId = "account_id"
+        case anchor
     }
 }
 
