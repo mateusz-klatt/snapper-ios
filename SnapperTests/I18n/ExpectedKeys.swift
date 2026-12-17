@@ -512,6 +512,7 @@ enum ExpectedKeys {
         "market.pairStats.metric",
         "market.pairStats.chipAriaLabel",
         "market.cacheBanner.message",
+        "market.cacheBanner.derivedSnapshot",
         "market.cacheBanner.sources.cache",
         "market.cacheBanner.sources.derived",
         "market.cacheBanner.sources.db",
