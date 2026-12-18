@@ -622,17 +622,12 @@ class AuthService: ObservableObject {
         if currentUser?.activeWalletPublicId == publicId {
             return true
         }
-        let pin = sessionPin()
-        let fresh = await rotate(
+        let fresh = await refresh(
             payload: RefreshTokenPayload(
                 activeWalletPublicId: publicId,
                 clearActiveWallet: nil
-            ),
-            pin: pin
-        ).data
-        if let fresh {
-            keepForFirstHandshake(fresh, pin: pin)
-        }
+            )
+        )
         return fresh?.user.activeWalletPublicId == publicId
     }
 
@@ -642,6 +637,10 @@ class AuthService: ObservableObject {
     /// its only user and the single-use token is spent at most once.
     /// The first handshake clears ``awaitsFirstHandshake``, so a scope
     /// it joined, or any later scope, keeps nothing.
+    ///
+    /// The rotation task calls this in the main-actor step that also
+    /// frees ``refreshTask``. A handshake therefore finds either the
+    /// running rotation or its kept token, never neither (#300).
     private func keepForFirstHandshake(_ fresh: RefreshData, pin: SessionPin) {
         guard awaitsFirstHandshake, isSessionCurrent(pin) else { return }
         handshakeToken = (fresh.wsToken, fresh.wsTokenExp, pin)
@@ -767,6 +766,9 @@ class AuthService: ObservableObject {
                 )
                 guard refreshPin.stillOwnsSession() else {
                     return .superseded
+                }
+                if payload?.activeWalletPublicId != nil {
+                    self.keepForFirstHandshake(freshToken, pin: pin)
                 }
             }
             return attempt
