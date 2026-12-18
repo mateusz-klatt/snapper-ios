@@ -6,6 +6,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.0.4] — 2026-12-18
+
 ### Added
 
 - The Orders tab has the wallet picker in its toolbar, as Positions does, so
@@ -1150,7 +1152,8 @@ v0.2.0 backlog: CSRF header on iOS mutating REST requests,
 public-side type regeneration script, fork-PR Sonar handling, and
 the SwiftUI coverage story.
 
-[Unreleased]: https://github.com/mateusz-klatt/snapper-ios/compare/v4.0.3.35...HEAD
+[Unreleased]: https://github.com/mateusz-klatt/snapper-ios/compare/v4.0.4.36...HEAD
+[4.0.4]: https://github.com/mateusz-klatt/snapper-ios/releases/tag/v4.0.4.36
 [4.0.3]: https://github.com/mateusz-klatt/snapper-ios/releases/tag/v4.0.3.35
 [4.0.2]: https://github.com/mateusz-klatt/snapper-ios/releases/tag/v4.0.2.34
 [4.0.1]: https://github.com/mateusz-klatt/snapper-ios/releases/tag/v4.0.1.33
