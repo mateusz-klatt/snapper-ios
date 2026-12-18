@@ -15,6 +15,12 @@ enum FxExclusionReason: String, Codable, Sendable {
     case fxVenueNotSelected = "fx_venue_not_selected"
 }
 
+enum OutageStage: String, Codable, Sendable {
+    case none
+    case block
+    case latch
+}
+
 enum PnlAttributionOrigin: String, Codable, Sendable {
     case manual
     case plan
@@ -231,10 +237,28 @@ enum ExecutionDataStatus: String, Codable, Sendable {
     case partial
 }
 
+enum HaltOpenPositionSide: String, Codable, Sendable {
+    case long
+    case short
+}
+
+enum HaltProtectionProtectiveCancelsState: String, Codable, Sendable {
+    case pending
+    case known
+    case unknown
+}
+
 enum HealthCheckDataStatus: String, Codable, Sendable {
     case healthy
     case warning
     case error
+}
+
+enum LiveHaltCancelResultOutcome: String, Codable, Sendable {
+    case requested
+    case pending
+    case failed
+    case unrequested
 }
 
 enum OrderDataExchange: String, Codable, Sendable {
@@ -413,6 +437,7 @@ enum UserAlertDefaultBodyAlertType: String, Codable, Sendable {
     case marginWarning = "margin_warning"
     case criticalSystemError = "critical_system_error"
     case drift
+    case liveHaltLatched = "live_halt_latched"
 }
 
 enum UserAlertDefaultBodyMinPriority: String, Codable, Sendable {
@@ -451,6 +476,7 @@ enum DeviceAlertPrefBodyAlertType: String, Codable, Sendable {
     case marginWarning = "margin_warning"
     case criticalSystemError = "critical_system_error"
     case drift
+    case liveHaltLatched = "live_halt_latched"
 }
 
 enum DeviceAlertPrefBodyMinPriority: String, Codable, Sendable {
@@ -3296,6 +3322,52 @@ struct HTTPValidationError: Codable, Sendable {
     let detail: [ValidationError]?
 }
 
+struct HaltOpenPosition: Codable, Sendable {
+    let walletPublicId: String
+    let instrument: String
+    let side: String
+    let quantity: Double
+
+    enum CodingKeys: String, CodingKey {
+        case walletPublicId = "wallet_public_id"
+        case instrument
+        case side
+        case quantity
+    }
+}
+
+struct HaltProtection: Codable, Sendable {
+    let protectiveCancelsState: String?
+    let cancelledProtectiveOrders: [HaltProtectiveCancel]?
+    let openPositions: [HaltOpenPosition]?
+
+    enum CodingKeys: String, CodingKey {
+        case protectiveCancelsState = "protective_cancels_state"
+        case cancelledProtectiveOrders = "cancelled_protective_orders"
+        case openPositions = "open_positions"
+    }
+}
+
+struct HaltProtectiveCancel: Codable, Sendable {
+    let walletPublicId: String?
+    let exchange: String
+    let instrument: String
+    let clientOrderId: String?
+    let exchangeOrderId: String?
+    let orderType: String
+    let reduceOnly: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case walletPublicId = "wallet_public_id"
+        case exchange
+        case instrument
+        case clientOrderId = "client_order_id"
+        case exchangeOrderId = "exchange_order_id"
+        case orderType = "order_type"
+        case reduceOnly = "reduce_only"
+    }
+}
+
 struct HandoverScopeGrantResponse: Codable, Sendable {
     let type: String?
     let sequenceId: Int
@@ -3600,6 +3672,158 @@ struct ListedCachedStatsResponse: Codable, Sendable {
     }
 }
 
+struct LiveHaltCancelResult: Codable, Sendable {
+    let targetCommandPublicId: String
+    let clientOrderId: String
+    let exchange: String
+    let instrument: String
+    let targetStatus: String
+    let cancelCommandPublicId: String?
+    let cancelStatus: String?
+    let cancelError: String?
+    let attempt: Int
+    let outcome: String
+
+    enum CodingKeys: String, CodingKey {
+        case targetCommandPublicId = "target_command_public_id"
+        case clientOrderId = "client_order_id"
+        case exchange
+        case instrument
+        case targetStatus = "target_status"
+        case cancelCommandPublicId = "cancel_command_public_id"
+        case cancelStatus = "cancel_status"
+        case cancelError = "cancel_error"
+        case attempt
+        case outcome
+    }
+}
+
+struct LiveHaltResetRequest: Codable, Sendable {
+    let reason: String
+    let overrideUnresolved: Bool?
+    let episodeId: String
+    let releaseAnchorIds: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case reason
+        case overrideUnresolved = "override_unresolved"
+        case episodeId = "episode_id"
+        case releaseAnchorIds = "release_anchor_ids"
+    }
+}
+
+struct LiveHaltState: Codable, Sendable {
+    let latched: Bool
+    let episodeId: String?
+    let reason: String
+    let actorKind: String
+    let `actor`: String
+    let latchedAt: Date?
+    let changedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case latched
+        case episodeId = "episode_id"
+        case reason
+        case actorKind = "actor_kind"
+        case `actor`
+        case latchedAt = "latched_at"
+        case changedAt = "changed_at"
+    }
+}
+
+struct LiveHaltStopRequest: Codable, Sendable {
+    let reason: String
+}
+
+struct LiveHaltSweepReport: Codable, Sendable {
+    let state: LiveHaltState
+    let alreadyLatched: Bool
+    let results: [LiveHaltCancelResult]
+    let sweepError: String?
+    let protection: HaltProtection?
+
+    enum CodingKeys: String, CodingKey {
+        case state
+        case alreadyLatched = "already_latched"
+        case results
+        case sweepError = "sweep_error"
+        case protection
+    }
+}
+
+struct LiveLossFundingRequest: Codable, Sendable {
+    let walletPublicId: String
+    let reason: String
+    let anchorId: String
+    let ledgerIds: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case walletPublicId = "wallet_public_id"
+        case reason
+        case anchorId = "anchor_id"
+        case ledgerIds = "ledger_ids"
+    }
+}
+
+struct LiveLossReanchorRequest: Codable, Sendable {
+    let walletPublicId: String
+    let reason: String
+    let confirmNoPendingWithdrawals: Bool
+    let anchorId: String
+    let confirmNewBudget: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case walletPublicId = "wallet_public_id"
+        case reason
+        case confirmNoPendingWithdrawals = "confirm_no_pending_withdrawals"
+        case anchorId = "anchor_id"
+        case confirmNewBudget = "confirm_new_budget"
+    }
+}
+
+struct LiveLossSealRequest: Codable, Sendable {
+    let walletPublicId: String
+    let reason: String
+    let confirmNoPendingWithdrawals: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case walletPublicId = "wallet_public_id"
+        case reason
+        case confirmNoPendingWithdrawals = "confirm_no_pending_withdrawals"
+    }
+}
+
+struct LiveLossStatus: Codable, Sendable {
+    let walletPublicId: String
+    let accountId: String?
+    let limitEur: String
+    let anchor: LossAnchorStatus?
+    let lossEur: String?
+    let newestSample: LossSampleStatus?
+    let lastValidSample: LossSampleStatus?
+    let breach: Bool
+    let blindness: OutageStage
+    let exposureBlock: String?
+    let pendingFunding: [LossFundingStatus]
+    let otherAccountBudgets: [OtherAccountBudget]
+
+    enum CodingKeys: String, CodingKey {
+        case walletPublicId = "wallet_public_id"
+        case accountId = "account_id"
+        case limitEur = "limit_eur"
+        case anchor
+        case lossEur = "loss_eur"
+        case newestSample = "newest_sample"
+        case lastValidSample = "last_valid_sample"
+        case breach
+        case blindness
+        case exposureBlock = "exposure_block"
+        case pendingFunding = "pending_funding"
+        case otherAccountBudgets = "other_account_budgets"
+    }
+}
+
 struct LoginData: Codable, Sendable {
     let type: String?
     let sequenceId: Int
@@ -3645,6 +3869,92 @@ struct LoginResponse: Codable, Sendable {
         case sessionId = "session_id"
         case topic
         case payload
+    }
+}
+
+struct LossAnchorStatus: Codable, Sendable {
+    let anchorId: String
+    let kind: String
+    let equityEur: String
+    let sealedAt: Date
+    let changedAt: Date
+    let reason: String
+    let `actor`: String
+
+    enum CodingKeys: String, CodingKey {
+        case anchorId = "anchor_id"
+        case kind
+        case equityEur = "equity_eur"
+        case sealedAt = "sealed_at"
+        case changedAt = "changed_at"
+        case reason
+        case `actor`
+    }
+}
+
+struct LossFundingStatus: Codable, Sendable {
+    let ledgerId: String
+    let entryType: String
+    let subtype: String
+    let asset: String
+    let amount: String
+    let fee: String
+    let ledgerTime: Date
+    let detectedAt: Date
+    let proposedEur: String?
+    let minimumEur: String?
+
+    enum CodingKeys: String, CodingKey {
+        case ledgerId = "ledger_id"
+        case entryType = "entry_type"
+        case subtype
+        case asset
+        case amount
+        case fee
+        case ledgerTime = "ledger_time"
+        case detectedAt = "detected_at"
+        case proposedEur = "proposed_eur"
+        case minimumEur = "minimum_eur"
+    }
+}
+
+struct LossHolding: Codable, Sendable {
+    let asset: String
+    let quantity: String
+    let valueEur: String?
+    let stale: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case asset
+        case quantity
+        case valueEur = "value_eur"
+        case stale
+    }
+}
+
+struct LossSampleStatus: Codable, Sendable {
+    let requestedAt: Date
+    let ageSeconds: Double
+    let valid: Bool
+    let invalidReason: String?
+    let krakenEur: String?
+    let ownEur: String?
+    let equityEur: String?
+    let breach: Bool
+    let exposure: Bool
+    let holdings: [LossHolding]
+
+    enum CodingKeys: String, CodingKey {
+        case requestedAt = "requested_at"
+        case ageSeconds = "age_seconds"
+        case valid
+        case invalidReason = "invalid_reason"
+        case krakenEur = "kraken_eur"
+        case ownEur = "own_eur"
+        case equityEur = "equity_eur"
+        case breach
+        case exposure
+        case holdings
     }
 }
 
@@ -4191,6 +4501,16 @@ struct OrphanSweepResultData: Codable, Sendable {
         case topic
         case closedCount = "closed_count"
         case closedCycleIds = "closed_cycle_ids"
+    }
+}
+
+struct OtherAccountBudget: Codable, Sendable {
+    let accountId: String
+    let anchor: LossAnchorStatus
+
+    enum CodingKeys: String, CodingKey {
+        case accountId = "account_id"
+        case anchor
     }
 }
 
