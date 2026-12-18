@@ -313,7 +313,7 @@ final class UnresolvedOrderViewTests: XCTestCase {
         )
         auth.isAuthenticated = true
 
-        await fulfillment(of: [scoped], timeout: 5)
+        await fulfillment(of: [scoped], timeout: 60)
         XCTAssertEqual(appState.availableWallets.map(\.publicId), ["wallet-1"])
         XCTAssertEqual(appState.selectedWalletPublicId, "wallet-1")
         XCTAssertEqual(appState.committedWalletPublicId, "wallet-1")

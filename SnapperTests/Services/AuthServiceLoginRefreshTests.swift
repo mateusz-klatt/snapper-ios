@@ -105,6 +105,42 @@ final class AuthServiceLoginRefreshTests: XCTestCase {
         XCTAssertEqual(recorder.walletHints, [Self.walletId])
     }
 
+    /// The rotation itself keeps the token, not the caller that waits for
+    /// it (#300). A cancelled caller never gets the result, so this fails
+    /// whenever keeping the token depends on the caller resuming first.
+    func testWalletScopeTokenIsKeptWithoutItsCaller() async {
+        appState.selectedWalletPublicId = Self.walletId
+        await authService.login(username: "bob", password: "secret")
+        let auth = authService!
+        let recorder = recorder!
+        let gate = HeldRequestGate()
+        MockURLProtocol.requestHandler = { request in
+            let hint = recorder.recordRefresh(request)
+            let count = recorder.refreshCount
+            if count == 1 {
+                gate.holdUntilOpen()
+            }
+            return Self.refreshSuccess(
+                for: request,
+                wsToken: "ws-token-\(count)",
+                activeWalletPublicId: hint ?? Self.walletId
+            )
+        }
+        let scope = Task { @MainActor in await auth.selectActiveWallet(Self.walletId) }
+        await waitUntil { gate.hasArrived }
+        scope.cancel()
+        gate.open()
+        let scoped = await scope.value
+
+        let first = await auth.handshakeWsToken(pinnedTo: auth.sessionPin())
+        let second = await auth.handshakeWsToken(pinnedTo: auth.sessionPin())
+
+        XCTAssertFalse(scoped, "A cancelled caller reports no result.")
+        XCTAssertEqual(first.tokenValue, "ws-token-1")
+        XCTAssertEqual(second.tokenValue, "ws-token-2", "The kept token is used once.")
+        XCTAssertEqual(recorder.walletHints, [Self.walletId, nil])
+    }
+
     /// A scope that completed before the socket connected leaves its
     /// token for the first handshake, which spends it once; the next
     /// handshake rotates again.
