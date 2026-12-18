@@ -40,7 +40,9 @@ final class ProtocolAndBridgeTests: XCTestCase {
             pairedGroupSize: nil,
             pairedGroupIndex: nil,
             pairedGroupPolicy: nil,
-            idempotencyKey: nil
+            idempotencyKey: nil,
+            postOnly: nil,
+            inertFlags: nil
         )
         let position = PositionData(
             type: nil,

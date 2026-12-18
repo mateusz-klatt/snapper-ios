@@ -63,6 +63,19 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(order.size, 0.5)
         XCTAssertEqual(order.price, 50000.0)
         XCTAssertEqual(order.status, "open")
+        XCTAssertNil(order.postOnly)
+        XCTAssertNil(order.inertFlags)
+
+        var paperPayload = try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any])
+        paperPayload["mode"] = "paper"
+        paperPayload["post_only"] = true
+        paperPayload["inert_flags"] = ["leverage", "post_only", "reduce_only"]
+        let paperJSON = try JSONSerialization.data(withJSONObject: paperPayload)
+        let paperOrder = try decoder.decode(OrderStatus.self, from: paperJSON)
+
+        XCTAssertEqual(paperOrder.mode, "paper")
+        XCTAssertEqual(paperOrder.postOnly, true)
+        XCTAssertEqual(paperOrder.inertFlags, ["leverage", "post_only", "reduce_only"])
     }
 
     func testLoginResponseDecoding() throws {
