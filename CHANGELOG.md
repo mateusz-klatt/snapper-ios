@@ -6,6 +6,12 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Right after sign-in the app no longer refreshes the session twice when the
+  wallet selection finishes just before the live connection asks for its token
+  (#300).
+
 ## [4.0.4] — 2026-12-18
 
 ### Added
