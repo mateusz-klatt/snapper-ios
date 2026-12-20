@@ -25,6 +25,7 @@ extension OrderEventData {
             instrument: instrument,
             event: event,
             reason: nil,
+            cumulativeFilledQuantity: nil,
             walletPublicId: nil,
             operatorPublicId: nil,
             userPublicId: nil,
