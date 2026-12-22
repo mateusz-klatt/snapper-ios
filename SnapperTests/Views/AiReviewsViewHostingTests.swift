@@ -214,6 +214,7 @@ final class AiReviewsViewHostingTests: XCTestCase {
             instrumentPublicId: "instrument-1",
             selectedDelegatePublicId: "delegate-1",
             respondingDelegatePublicId: nil,
+            instrument: nil,
             status: "resolved_approved",
             decision: "approve",
             rationale: "momentum confirmed",

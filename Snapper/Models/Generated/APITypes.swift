@@ -566,6 +566,7 @@ struct AdminAiReviewItem: Codable, Sendable {
     let instrumentPublicId: String
     let selectedDelegatePublicId: String
     let respondingDelegatePublicId: String?
+    let instrument: String?
     let status: String
     let decision: String?
     let rationale: String?
@@ -585,6 +586,7 @@ struct AdminAiReviewItem: Codable, Sendable {
         case instrumentPublicId = "instrument_public_id"
         case selectedDelegatePublicId = "selected_delegate_public_id"
         case respondingDelegatePublicId = "responding_delegate_public_id"
+        case instrument
         case status
         case decision
         case rationale
@@ -600,6 +602,24 @@ struct AdminAiReviewItem: Codable, Sendable {
 struct AdminAiReviewListResponse: Codable, Sendable {
     let items: [AdminAiReviewItem]
     let count: Int
+}
+
+struct AiResearchRoundItem: Codable, Sendable {
+    let publicId: String
+    let trigger: String
+    let status: String
+    let createdAt: Date
+    let updatedAt: Date
+    let resolvedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case publicId = "public_id"
+        case trigger
+        case status
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+        case resolvedAt = "resolved_at"
+    }
 }
 
 struct AiReviewAftermathExecution: Codable, Sendable {
@@ -4115,6 +4135,86 @@ struct MarketSnapshotFreshnessResponse: Codable, Sendable {
         case sessionId = "session_id"
         case topic
         case payload
+    }
+}
+
+struct MarketViewNextEvent: Codable, Sendable {
+    let whenUtc: Date
+    let name: String
+    let severity: String
+
+    enum CodingKeys: String, CodingKey {
+        case whenUtc = "when_utc"
+        case name
+        case severity
+    }
+}
+
+struct MarketViewOverviewResponse: Codable, Sendable {
+    let activeView: MarketViewReadItem?
+    let views: [MarketViewReadItem]
+    let recentRounds: [AiResearchRoundItem]
+
+    enum CodingKeys: String, CodingKey {
+        case activeView = "active_view"
+        case views
+        case recentRounds = "recent_rounds"
+    }
+}
+
+struct MarketViewReadItem: Codable, Sendable {
+    let publicId: String
+    let researchRoundPublicId: String
+    let trigger: String
+    let status: String
+    let asOf: Date
+    let submittedAt: Date
+    let validUntil: Date
+    let isActive: Bool
+    let regime: String
+    let bias: String
+    let confidence: Double
+    let horizonHours: Int
+    let keyRisks: [String]
+    let nextEvents: [MarketViewNextEvent]
+    let rationale: String
+    let sources: [MarketViewSourceItem]
+
+    enum CodingKeys: String, CodingKey {
+        case publicId = "public_id"
+        case researchRoundPublicId = "research_round_public_id"
+        case trigger
+        case status
+        case asOf = "as_of"
+        case submittedAt = "submitted_at"
+        case validUntil = "valid_until"
+        case isActive = "is_active"
+        case regime
+        case bias
+        case confidence
+        case horizonHours = "horizon_hours"
+        case keyRisks = "key_risks"
+        case nextEvents = "next_events"
+        case rationale
+        case sources
+    }
+}
+
+struct MarketViewSourceItem: Codable, Sendable {
+    let publicId: String
+    let marketViewPublicId: String
+    let ordinal: Int
+    let url: String
+    let title: String
+    let retrievedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case publicId = "public_id"
+        case marketViewPublicId = "market_view_public_id"
+        case ordinal
+        case url
+        case title
+        case retrievedAt = "retrieved_at"
     }
 }
 
