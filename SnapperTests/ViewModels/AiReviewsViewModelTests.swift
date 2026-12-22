@@ -69,6 +69,7 @@ final class AiReviewsViewModelTests: XCTestCase {
             instrumentPublicId: "instrument-1",
             selectedDelegatePublicId: "delegate-1",
             respondingDelegatePublicId: nil,
+            instrument: nil,
             status: status,
             decision: decision,
             rationale: "momentum confirmed",
