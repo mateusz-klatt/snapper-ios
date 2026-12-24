@@ -7311,6 +7311,64 @@ struct UnderlyingInstrumentListResponse: Codable, Sendable {
     }
 }
 
+struct UnplacedOrder: Codable, Sendable {
+    let commandPublicId: String
+    let clientOrderId: String
+    let walletPublicId: String
+    let exchange: String
+    let mode: String
+    let instrument: String
+    let side: String
+    let orderType: String
+    let quantity: Double
+    let price: Double?
+    let reduceOnly: Bool
+    let status: String
+    let reason: String?
+    let createdAt: Date
+    let endedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case commandPublicId = "command_public_id"
+        case clientOrderId = "client_order_id"
+        case walletPublicId = "wallet_public_id"
+        case exchange
+        case mode
+        case instrument
+        case side
+        case orderType = "order_type"
+        case quantity
+        case price
+        case reduceOnly = "reduce_only"
+        case status
+        case reason
+        case createdAt = "created_at"
+        case endedAt = "ended_at"
+    }
+}
+
+struct UnplacedOrderListResponse: Codable, Sendable {
+    let type: String?
+    let sequenceId: Int
+    let publicId: String
+    let timestamp: Date
+    let sessionId: String
+    let topic: String?
+    let payload: [UnplacedOrder]
+    let count: Int
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case sequenceId = "sequence_id"
+        case publicId = "public_id"
+        case timestamp
+        case sessionId = "session_id"
+        case topic
+        case payload
+        case count
+    }
+}
+
 struct UserAlertDefaultInfo: Codable, Sendable {
     let type: String?
     let sequenceId: Int
