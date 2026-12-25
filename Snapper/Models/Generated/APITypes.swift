@@ -2219,7 +2219,7 @@ struct ConsentRequestDetail: Codable, Sendable {
     let scopes: [String]
     let resource: String
     let operators: [ConsentOperatorOption]
-    let readOnly: Bool?
+    let readOnly: Bool
     let expiresIn: Int
 
     enum CodingKeys: String, CodingKey {
@@ -4593,6 +4593,100 @@ struct OrderListResponse: Codable, Sendable {
         case topic
         case payload
         case count
+    }
+}
+
+struct OrderProposalListResponse: Codable, Sendable {
+    let type: String?
+    let sequenceId: Int
+    let publicId: String
+    let timestamp: Date
+    let sessionId: String
+    let topic: String?
+    let payload: [OrderProposalView]
+    let count: Int
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case sequenceId = "sequence_id"
+        case publicId = "public_id"
+        case timestamp
+        case sessionId = "session_id"
+        case topic
+        case payload
+        case count
+    }
+}
+
+struct OrderProposalResponse: Codable, Sendable {
+    let type: String?
+    let sequenceId: Int
+    let publicId: String
+    let timestamp: Date
+    let sessionId: String
+    let topic: String?
+    let payload: OrderProposalView
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case sequenceId = "sequence_id"
+        case publicId = "public_id"
+        case timestamp
+        case sessionId = "session_id"
+        case topic
+        case payload
+    }
+}
+
+struct OrderProposalView: Codable, Sendable {
+    let proposalPublicId: String
+    let status: String
+    let refusalCode: String?
+    let planPublicId: String?
+    let clientId: String
+    let walletPublicId: String
+    let exchange: String
+    let instrument: String
+    let mode: String
+    let side: String
+    let orderType: String
+    let quantity: Double
+    let price: Double?
+    let stopPrice: Double?
+    let leverage: Int?
+    let reduceOnly: Bool
+    let postOnly: Bool
+    let reason: String
+    let referencePriceUsd: Double
+    let priceNowUsd: Double?
+    let createdAt: Date
+    let expiresAt: Date
+    let decidedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case proposalPublicId = "proposal_public_id"
+        case status
+        case refusalCode = "refusal_code"
+        case planPublicId = "plan_public_id"
+        case clientId = "client_id"
+        case walletPublicId = "wallet_public_id"
+        case exchange
+        case instrument
+        case mode
+        case side
+        case orderType = "order_type"
+        case quantity
+        case price
+        case stopPrice = "stop_price"
+        case leverage
+        case reduceOnly = "reduce_only"
+        case postOnly = "post_only"
+        case reason
+        case referencePriceUsd = "reference_price_usd"
+        case priceNowUsd = "price_now_usd"
+        case createdAt = "created_at"
+        case expiresAt = "expires_at"
+        case decidedAt = "decided_at"
     }
 }
 
