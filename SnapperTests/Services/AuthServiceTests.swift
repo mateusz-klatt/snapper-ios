@@ -314,6 +314,47 @@ final class AuthServiceTests: XCTestCase {
         XCTAssertFalse(authService.canAccess("overview"))
     }
 
+    func testUnknownRoleDecodesWithoutGrantingAccessOrPermissions() throws {
+        let json = """
+        {
+          "sequence_id": 1,
+          "public_id": "01961234-5678-7000-8000-000000000101",
+          "timestamp": "2026-01-01T00:00:00Z",
+          "session_id": "test-session",
+          "username": "future",
+          "role": "future_observer",
+          "is_active": true,
+          "created_at": "2026-01-01T00:00:00Z",
+          "effective_permissions": [
+            "read:market_data",
+            "read:users",
+            "manage:desk_memberships",
+            "read:ai_reviews"
+          ]
+        }
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let user = try decoder.decode(UserProfile.self, from: Data(json.utf8))
+
+        XCTAssertEqual(user.role.rawValue, "future_observer")
+        XCTAssertFalse(user.role.isKnown)
+        XCTAssertFalse(user.hasPermission(.readMarketData))
+        XCTAssertFalse(AdminViewModel.canReadUsers(user: user))
+        XCTAssertFalse(DeskViewModel.canManageMemberships(user: user))
+
+        authService.currentUser = user
+        authService.isAuthenticated = true
+        defer {
+            authService.currentUser = nil
+            authService.isAuthenticated = false
+        }
+        XCTAssertFalse(authService.canUseAuthenticatedFeatures)
+        XCTAssertFalse(authService.hasPermission(.readMarketData))
+        XCTAssertFalse(authService.canAccess("overview"))
+        XCTAssertFalse(authService.canAccess("ai-reviews"))
+    }
+
     private func makeUser(
         role: UserRole,
         activeWalletPublicId: String? = nil,

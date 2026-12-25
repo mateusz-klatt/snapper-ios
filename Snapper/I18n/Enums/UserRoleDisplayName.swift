@@ -21,6 +21,8 @@ extension UserRole {
             return LocaleStrings.localized("user.role.operatorRole", in: language)
         case .admin:
             return LocaleStrings.localized("user.role.admin", in: language)
+        default:
+            return rawValue
         }
     }
 }
