@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Snapper
 
@@ -353,6 +354,55 @@ final class AuthServiceTests: XCTestCase {
         XCTAssertFalse(authService.hasPermission(.readMarketData))
         XCTAssertFalse(authService.canAccess("overview"))
         XCTAssertFalse(authService.canAccess("ai-reviews"))
+    }
+
+    func testUnknownRoleEncodesRoundTripAndKnownCasesReportKnown() throws {
+        let unknown = UserRole(rawValue: "future_observer")
+        let encoded = try JSONEncoder().encode(unknown)
+        XCTAssertEqual(String(data: encoded, encoding: .utf8), "\"future_observer\"")
+        let decoded = try JSONDecoder().decode(UserRole.self, from: encoded)
+        XCTAssertEqual(decoded, unknown)
+        XCTAssertFalse(decoded.isKnown)
+        for role in UserRole.allCases {
+            XCTAssertTrue(role.isKnown)
+            let roundTripped = try JSONDecoder().decode(UserRole.self, from: JSONEncoder().encode(role))
+            XCTAssertEqual(roundTripped, role)
+        }
+    }
+
+    func testRootViewRendersUnrecognizedRoleScreenForUnknownRole() throws {
+        let suite = "AuthServiceTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let appState = AppState(userDefaults: defaults)
+        appState.locale = .us
+        authService.currentUser = makeUser(
+            role: UserRole(rawValue: "future_observer"),
+            effectivePermissions: [.readMarketData]
+        )
+        authService.isAuthenticated = true
+        defer {
+            authService.currentUser = nil
+            authService.isAuthenticated = false
+        }
+        let controller = UIHostingController(
+            rootView: RootView()
+                .environment(appState)
+                .environmentObject(authService)
+        )
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let hosted = UIWindow(windowScene: scene)
+        hosted.rootViewController = controller
+        hosted.makeKeyAndVisible()
+        defer {
+            hosted.isHidden = true
+            hosted.rootViewController = nil
+        }
+        controller.view.layoutIfNeeded()
+        XCTAssertFalse(authService.canUseAuthenticatedFeatures)
+        XCTAssertEqual(controller.view.window, hosted)
     }
 
     private func makeUser(
