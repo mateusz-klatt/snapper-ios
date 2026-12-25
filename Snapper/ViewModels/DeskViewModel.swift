@@ -156,7 +156,7 @@ final class DeskViewModel {
     }
 
     static func canManageMemberships(user: UserProfile) -> Bool {
-        return user.effectivePermissions?.contains(.manageDeskMemberships) == true
+        return user.hasPermission(.manageDeskMemberships)
     }
 
     static func normalizedUsername(_ username: String) -> String? {

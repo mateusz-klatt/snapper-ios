@@ -2,6 +2,13 @@ import Foundation
 import Combine
 import os
 
+extension UserProfile {
+    /// Unrecognized roles keep zero permissions even if the backend lists some.
+    func hasPermission(_ permission: Permission) -> Bool {
+        role.isKnown && effectivePermissions?.contains(permission) == true
+    }
+}
+
 @MainActor
 class AuthService: ObservableObject {
     static let shared = AuthService()
@@ -11,6 +18,11 @@ class AuthService: ObservableObject {
     @Published var isAuthenticated = false
     @Published var currentUser: UserProfile?
     @Published var error: LoginViewError?
+
+    /// Data surfaces and streaming stay inactive for roles this build does not recognize.
+    var canUseAuthenticatedFeatures: Bool {
+        isAuthenticated && currentUser?.role.isKnown == true
+    }
 
     private var wsToken: String?
     private let session: URLSession
@@ -442,11 +454,12 @@ class AuthService: ObservableObject {
 
     func hasPermission(_ permission: Permission) -> Bool {
         guard let user = currentUser else { return false }
-        return user.effectivePermissions?.contains(permission) == true
+        return user.hasPermission(permission)
     }
 
     func canAccess(_ resource: String) -> Bool {
         guard let user = currentUser,
+              user.role.isKnown,
               let requirement = resourceRequirements[resource] else {
             return false
         }
@@ -457,7 +470,7 @@ class AuthService: ObservableObject {
             requirementSatisfied = true
         case let .anyPermission(permissions):
             requirementSatisfied = permissions.contains { permission in
-                user.effectivePermissions?.contains(permission) == true
+                user.hasPermission(permission)
             }
         }
         guard requirementSatisfied else { return false }
@@ -472,10 +485,10 @@ class AuthService: ObservableObject {
         /// fetch 403s, so it no longer sees the entry.
         if resource == "ai-reviews" {
             return AiReviewsViewModel.showsEntry(
-                canReadAudit: user.effectivePermissions?.contains(.readAiReviews) == true,
+                canReadAudit: user.hasPermission(.readAiReviews),
                 delegatePublicId: user.delegatePublicId,
-                canReadSignals: user.effectivePermissions?.contains(.readSignals) == true,
-                canSubmitDecision: user.effectivePermissions?.contains(.submitAiReviewDecision) == true
+                canReadSignals: user.hasPermission(.readSignals),
+                canSubmitDecision: user.hasPermission(.submitAiReviewDecision)
             )
         }
         if resource == "backtests" {

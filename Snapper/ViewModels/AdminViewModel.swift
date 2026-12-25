@@ -30,8 +30,8 @@ final class AdminViewModel {
 
     /// The native administrative page contains only the users directory.
     static func canReadUsers(user: UserProfile?) -> Bool {
-        return user?.effectivePermissions?.contains(.readUsers) == true
-            || user?.effectivePermissions?.contains(.manageUsers) == true
+        return user?.hasPermission(.readUsers) == true
+            || user?.hasPermission(.manageUsers) == true
     }
 
     /// Username-sorted rows for a stable render order.

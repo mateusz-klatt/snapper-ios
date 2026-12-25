@@ -127,6 +127,7 @@ private struct UserRow: View {
         case .aiResearcher: return .purple
         case .viewer: return .secondary
         case .auditor: return .teal
+        default: return .secondary
         }
     }
 

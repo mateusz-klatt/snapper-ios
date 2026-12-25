@@ -25,7 +25,7 @@ final class NotificationService: ObservableObject {
     private let registerForRemote: @MainActor () -> Void
 
     private static func defaultIsLoggedIn() -> Bool {
-        return AuthService.shared.isAuthenticated
+        return AuthService.shared.canUseAuthenticatedFeatures
     }
 
     private static func defaultRegisterForRemote() {

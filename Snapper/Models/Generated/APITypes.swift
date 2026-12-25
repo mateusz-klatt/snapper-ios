@@ -126,14 +126,44 @@ enum RelationshipTypeEnum: String, Codable, Sendable {
     case proxy
 }
 
-enum UserRole: String, Codable, Sendable {
-    case aiResearcher = "ai_researcher"
-    case aiReviewer = "ai_reviewer"
-    case aiDelegate = "ai_delegate"
-    case viewer
-    case auditor
-    case operatorRole = "operator"
-    case admin
+struct UserRole: RawRepresentable, Hashable, Codable, CaseIterable, Sendable {
+    let rawValue: String
+
+    init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    static let aiResearcher = UserRole(rawValue: "ai_researcher")
+    static let aiReviewer = UserRole(rawValue: "ai_reviewer")
+    static let aiDelegate = UserRole(rawValue: "ai_delegate")
+    static let viewer = UserRole(rawValue: "viewer")
+    static let auditor = UserRole(rawValue: "auditor")
+    static let operatorRole = UserRole(rawValue: "operator")
+    static let admin = UserRole(rawValue: "admin")
+
+    static let allCases: [UserRole] = [
+        .aiResearcher,
+        .aiReviewer,
+        .aiDelegate,
+        .viewer,
+        .auditor,
+        .operatorRole,
+        .admin,
+    ]
+
+    var isKnown: Bool {
+        Self.allCases.contains(self)
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        rawValue = try container.decode(String.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
 }
 
 enum AndroidPushConfigInfoAvailability: String, Codable, Sendable {

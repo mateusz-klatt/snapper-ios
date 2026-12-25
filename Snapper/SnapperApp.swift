@@ -61,7 +61,7 @@ struct SnapperApp: App {
                 .onChange(of: scenePhase) { _, newPhase in
                     handleScenePhase(newPhase)
                 }
-                .onChange(of: authService.isAuthenticated) { _, isAuth in
+                .onChange(of: authService.canUseAuthenticatedFeatures) { _, isAuth in
                     handleAuthChange(isAuth)
                 }
         }
@@ -81,7 +81,7 @@ struct SnapperApp: App {
     private func handleScenePhase(_ phase: ScenePhase) {
         switch phase {
         case .active:
-            if authService.isAuthenticated {
+            if authService.canUseAuthenticatedFeatures {
                 webSocketManager.connect()
                 Task { await notificationService.refreshAuthorizationStatus() }
             }
@@ -102,7 +102,8 @@ struct SnapperApp: App {
     /// app stays stuck in `.awaitingToken` until the next
     /// background→active cycle. Logout is the mirror case;
     /// `disconnect()` is idempotent so the compound "logout +
-    /// background" path is safe.
+    /// background" path is safe. A role refresh also re-evaluates this
+    /// lifecycle gate, disconnecting streams for unrecognized identities.
     private func handleAuthChange(_ isAuth: Bool) {
         if isAuth {
             webSocketManager.connect()
@@ -193,8 +194,12 @@ struct RootView: View {
                 /// ``LoginView``'s own ``LocaleSwitcher`` chip does
                 /// not re-mount the login form and discard the
                 /// user's in-progress username/password ``@State``.
-                MainTabView()
-                    .id(appState.locale)
+                if authService.canUseAuthenticatedFeatures {
+                    MainTabView()
+                        .id(appState.locale)
+                } else {
+                    UnrecognizedRoleView()
+                }
             case .restoring:
                 ZStack {
                     Color.bgBase
@@ -216,5 +221,45 @@ struct RootView: View {
         }
         .environment(\.locale, LocaleEnvironmentResolver.environmentLocale(for: appState.locale))
         .environment(\.layoutDirection, LocaleEnvironmentResolver.layoutDirection(for: appState.locale))
+    }
+}
+
+/// Fail-closed landing screen shown when a signed-in user carries a role
+/// this app build does not recognize yet. Uses existing catalog keys so
+/// all 45 locales render without introducing untranslated copy.
+private struct UnrecognizedRoleView: View {
+    @Environment(AppState.self) private var appState
+    @EnvironmentObject private var authService: AuthService
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "person.badge.shield.exclamationmark")
+                .font(.largeTitle)
+                .foregroundStyle(.secondary)
+            Text(LocalizedStringKey("common.unknown"))
+                .font(.title2.bold())
+            Text(
+                verbatim: String(
+                    format: LocaleStrings.localized(
+                        "settings.account.role",
+                        in: appState.locale.catalogLanguage
+                    ),
+                    authService.currentUser?.role.rawValue ?? ""
+                )
+            )
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            Button(role: .destructive) {
+                Task { await authService.logout() }
+            } label: {
+                Text(LocalizedStringKey("settings.logout.button"))
+            }
+            .buttonStyle(.borderedProminent)
+            .padding(.top, 8)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.bgBase)
+        .accessibilityIdentifier("auth.unrecognizedRole")
     }
 }

@@ -57,6 +57,13 @@ final class UserRoleDisplayNameTests: XCTestCase {
         XCTAssertEqual(UserRole.admin.displayName(in: .en), "Admin")
     }
 
+    func testUnknownRoleDisplaysTheUnmodifiedRawValue() throws {
+        let role = try JSONDecoder().decode(UserRole.self, from: Data("\"future_observer\"".utf8))
+        XCTAssertFalse(role.isKnown)
+        XCTAssertEqual(role.displayName(in: .en), "future_observer")
+        XCTAssertEqual(role.displayName(in: .pl), "future_observer")
+    }
+
     func testAdminInPolish() {
         XCTAssertEqual(UserRole.admin.displayName(in: .pl), "Administrator")
     }

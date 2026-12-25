@@ -89,7 +89,7 @@ final class NotificationServiceTests: XCTestCase {
 
     func testPrimaryInitializerDefaultLoginStateControlsRegistration() {
         var registerCalls = 0
-        let expectedCalls = AuthService.shared.isAuthenticated ? 1 : 0
+        let expectedCalls = AuthService.shared.canUseAuthenticatedFeatures ? 1 : 0
         let service = NotificationService(
             registerForRemote: { registerCalls += 1 }
         )
@@ -102,7 +102,7 @@ final class NotificationServiceTests: XCTestCase {
 
     func testInjectedInitializerDefaultLoginStateControlsRegistration() async {
         var registerCalls = 0
-        let expectedCalls = AuthService.shared.isAuthenticated ? 1 : 0
+        let expectedCalls = AuthService.shared.canUseAuthenticatedFeatures ? 1 : 0
         let service = NotificationService(
             authorizationStatusProvider: { .authorized },
             authorizationRequester: { _ in true },
