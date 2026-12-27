@@ -541,6 +541,47 @@ final class APIClientSurfaceTests: XCTestCase {
         XCTAssertNil(snapshot.query)
     }
 
+    func testFetchUnplacedOrdersReadsItsOwnEndpointAndDecodesTheReason() async throws {
+        let requests = self.requests!
+        MockURLProtocol.requestHandler = { request in
+            requests.append(request)
+            return MockURLProtocol.jsonResponse(
+                statusCode: 200,
+                json: Self.listEnvelope(payload: [[
+                    "command_public_id": "command-1",
+                    "client_order_id": "client-1",
+                    "wallet_public_id": "wallet-1",
+                    "exchange": "kraken",
+                    "mode": "live",
+                    "instrument": "BTC-USD",
+                    "side": "buy",
+                    "order_type": "market",
+                    "quantity": 0.00006,
+                    "price": NSNull(),
+                    "reduce_only": false,
+                    "status": "rejected",
+                    "reason": "Insufficient funds",
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "ended_at": NSNull()
+                ]])
+            )
+        }
+
+        let orders = try await apiClient.fetchUnplacedOrders(walletPublicId: "wallet-1")
+
+        let snapshot = try XCTUnwrap(requests.snapshots.last)
+        XCTAssertEqual(snapshot.method, "GET")
+        XCTAssertEqual(snapshot.path, "/api/orders/not-placed")
+        XCTAssertEqual(snapshot.query, "wallet_public_id=wallet-1")
+        let order = try XCTUnwrap(orders.first)
+        XCTAssertEqual(order.commandPublicId, "command-1")
+        XCTAssertEqual(order.reason, "Insufficient funds")
+        XCTAssertNil(order.price)
+
+        _ = try await apiClient.fetchUnplacedOrders(walletPublicId: nil)
+        XCTAssertNil(try XCTUnwrap(requests.snapshots.last).query)
+    }
+
     func testFetchAccountsDecodesNonEmptyPayloadAndOptionalObservationClocks() async throws {
         MockURLProtocol.requestHandler = { _ in
             return MockURLProtocol.jsonResponse(

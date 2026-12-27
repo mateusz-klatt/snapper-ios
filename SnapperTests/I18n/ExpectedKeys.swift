@@ -380,6 +380,7 @@ enum ExpectedKeys {
         "orders.empty.recent.message",
         "orders.empty.fills.title",
         "orders.empty.fills.message",
+        "orders.unplaced.title",
         "positions.accessibility.hint.row",
         "positions.accessibility.label.closeButton",
         "positions.accessibility.label.reduceButton",

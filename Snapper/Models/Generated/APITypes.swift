@@ -2221,6 +2221,8 @@ struct ConsentRequestDetail: Codable, Sendable {
     let operators: [ConsentOperatorOption]
     let readOnly: Bool
     let expiresIn: Int
+    let canStayConnected: Bool
+    let accessExpiresIn: Int
 
     enum CodingKeys: String, CodingKey {
         case clientName = "client_name"
@@ -2229,6 +2231,8 @@ struct ConsentRequestDetail: Codable, Sendable {
         case operators
         case readOnly = "read_only"
         case expiresIn = "expires_in"
+        case canStayConnected = "can_stay_connected"
+        case accessExpiresIn = "access_expires_in"
     }
 }
 
@@ -8974,11 +8978,13 @@ struct ConsentApproveBody: Codable, Sendable {
     let oauthRequest: String
     let operatorPublicId: String?
     let replaceExistingGrant: Bool?
+    let stayConnected: Bool?
 
     enum CodingKeys: String, CodingKey {
         case oauthRequest = "oauth_request"
         case operatorPublicId = "operator_public_id"
         case replaceExistingGrant = "replace_existing_grant"
+        case stayConnected = "stay_connected"
     }
 }
 
