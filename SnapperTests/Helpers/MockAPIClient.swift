@@ -36,6 +36,9 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         var fetchOrders: @Sendable () async throws -> [OrderStatus] = {
             throw APIError.invalidResponse
         }
+        var fetchUnplacedOrders: @Sendable () async throws -> [UnplacedOrder] = {
+            throw APIError.invalidResponse
+        }
         var fetchPositions: @Sendable () async throws -> [PositionSnapshot] = {
             throw APIError.invalidResponse
         }
@@ -185,6 +188,10 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     var fetchOrdersHandler: @Sendable () async throws -> [OrderStatus] {
         get { read(\.fetchOrders) }
         set { write(\.fetchOrders, newValue) }
+    }
+    var fetchUnplacedOrdersHandler: @Sendable () async throws -> [UnplacedOrder] {
+        get { read(\.fetchUnplacedOrders) }
+        set { write(\.fetchUnplacedOrders, newValue) }
     }
     var fetchPositionsHandler: @Sendable () async throws -> [PositionSnapshot] {
         get { read(\.fetchPositions) }
@@ -365,6 +372,10 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     }
     func fetchOrders() async throws -> [OrderStatus] {
         return try await fetchOrdersHandler()
+    }
+
+    func fetchUnplacedOrders() async throws -> [UnplacedOrder] {
+        return try await fetchUnplacedOrdersHandler()
     }
 
     func fetchPositions() async throws -> [PositionSnapshot] {

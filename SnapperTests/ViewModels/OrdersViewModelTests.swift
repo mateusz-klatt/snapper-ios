@@ -268,6 +268,67 @@ final class OrdersViewModelTests: XCTestCase {
         XCTAssertNotNil(viewModel.errorMessage)
     }
 
+    /// The orders that were not placed load with the rest, newest first,
+    /// scoped to the selected wallet, and count for the Recent tab only.
+    func testLoadPublishesUnplacedOrdersForTheSelectedWallet() async {
+        let viewModel = makeViewModel()
+        appState.selectedWalletPublicId = "w-A"
+        mockAPI.fetchOrdersHandler = { [] }
+        mockAPI.fetchExecutionsHandler = { [] }
+        let unplaced: [UnplacedOrder] = [
+            .fixture(id: "old", wallet: "w-A", createdAt: Self.baseTimestamp),
+            .fixture(id: "other", wallet: "w-B", createdAt: Self.baseTimestamp),
+            .fixture(id: "new", wallet: "w-A", createdAt: Self.baseTimestamp.addingTimeInterval(60)),
+        ]
+        mockAPI.fetchUnplacedOrdersHandler = { unplaced }
+        await viewModel.load()
+        XCTAssertEqual(viewModel.filteredUnplaced.map(\.commandPublicId), ["new", "old"])
+        XCTAssertFalse(viewModel.isSegmentEmpty(.recent))
+        XCTAssertTrue(viewModel.isSegmentEmpty(.open))
+        XCTAssertTrue(viewModel.isSegmentEmpty(.fills))
+        XCTAssertNil(viewModel.errorMessage)
+    }
+
+    /// A server without the endpoint, or a failed read, keeps the last
+    /// known rows and raises no error over a good order list.
+    func testUnplacedOrdersFailureKeepsRowsAndRaisesNoError() async {
+        let viewModel = makeViewModel()
+        viewModel.unplacedOrders = [.fixture(id: "known", wallet: "w-A", createdAt: Self.baseTimestamp)]
+        let order = makeOrder(publicId: "ord-1")
+        mockAPI.fetchOrdersHandler = { [order] }
+        mockAPI.fetchExecutionsHandler = { [] }
+        mockAPI.fetchUnplacedOrdersHandler = { throw APIError.httpError(404) }
+        await viewModel.load()
+        XCTAssertEqual(viewModel.orders.count, 1)
+        XCTAssertEqual(viewModel.unplacedOrders.map(\.commandPublicId), ["known"])
+        XCTAssertNil(viewModel.errorMessage)
+        XCTAssertFalse(viewModel.isLoading)
+    }
+
+    /// Given the read of orders that were not placed hangs, when the order
+    /// list arrives, then it is published without waiting for that read.
+    func testSlowUnplacedOrdersDoNotHoldBackTheOrderList() async {
+        let viewModel = makeViewModel()
+        let gate = OrdersSubmissionGate()
+        let order = makeOrder(publicId: "ord-1")
+        let late = UnplacedOrder.fixture(id: "late")
+        mockAPI.fetchOrdersHandler = { [order] }
+        mockAPI.fetchExecutionsHandler = { [] }
+        mockAPI.fetchUnplacedOrdersHandler = {
+            await gate.markStartedAndWait()
+            return [late]
+        }
+        let load = Task { await viewModel.load() }
+        for _ in 0..<200 where viewModel.orders.isEmpty {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(viewModel.orders.count, 1)
+        XCTAssertTrue(viewModel.unplacedOrders.isEmpty)
+        await gate.release()
+        await load.value
+        XCTAssertEqual(viewModel.unplacedOrders.count, 1)
+    }
+
     func testLoadBothFailuresStampsErrorMessage() async {
         let viewModel = makeViewModel()
         mockAPI.fetchOrdersHandler = { throw APIError.httpError(500) }

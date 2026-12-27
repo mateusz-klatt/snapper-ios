@@ -21,6 +21,7 @@ import Foundation
 protocol APIClientProtocol: Sendable {
 
     func fetchOrders() async throws -> [OrderStatus]
+    func fetchUnplacedOrders() async throws -> [UnplacedOrder]
     func fetchPositions() async throws -> [PositionSnapshot]
     func fetchAccounts() async throws -> [PortfolioAccountState]
     func fetchSignals() async throws -> [TradingSignal]

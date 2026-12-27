@@ -354,6 +354,15 @@ final class APIClient: Sendable, APIClientProtocol {
         return envelope.payload
     }
 
+    /// Orders of the last 24 hours that Snapper didn't send or the venue
+    /// refused. They have no row in ``fetchOrders()``.
+    func fetchUnplacedOrders() async throws -> [UnplacedOrder] {
+        let envelope: UnplacedOrderListResponse = try await request(
+            endpoint: "\(AppConfig.Endpoints.orders)/not-placed"
+        )
+        return envelope.payload
+    }
+
     func fetchPositions() async throws -> [PositionSnapshot] {
         let envelope: PositionListResponse = try await request(endpoint: AppConfig.Endpoints.positions)
         return envelope.payload

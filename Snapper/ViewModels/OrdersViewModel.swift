@@ -26,6 +26,9 @@ final class OrdersViewModel {
 
     var orders: [OrderStatus] = []
     var executions: [ExecutionRecord] = []
+    /// Orders of the last 24 hours that Snapper didn't send or the venue
+    /// refused, newest first. They have no row in ``orders``.
+    var unplacedOrders: [UnplacedOrder] = []
     /// Number of ``load()`` fetches still running.
     /// Pull-to-refresh, debounced WebSocket reloads, cancel and
     /// post-submit refreshes can overlap; counting them keeps
@@ -154,6 +157,13 @@ final class OrdersViewModel {
         )
     }
 
+    var filteredUnplaced: [UnplacedOrder] {
+        return Self.filterUnplaced(
+            orders: unplacedOrders,
+            selectedWalletPublicId: walletFilter
+        )
+    }
+
     var filteredFills: [ExecutionRecord] {
         return Self.filterFills(
             executions: executions,
@@ -165,7 +175,7 @@ final class OrdersViewModel {
     func isSegmentEmpty(_ segment: OrdersSegment) -> Bool {
         switch segment {
         case .open: return filteredOpen.isEmpty
-        case .recent: return filteredRecent.isEmpty
+        case .recent: return filteredRecent.isEmpty && filteredUnplaced.isEmpty
         case .fills: return filteredFills.isEmpty
         }
     }
@@ -236,11 +246,17 @@ final class OrdersViewModel {
     /// The one fetch path for every caller (initial load, pull-to-refresh,
     /// WebSocket reload, cancel and post-submit refresh), so each one
     /// counts toward ``isLoading`` for exactly as long as it runs.
+    ///
+    /// The orders that were not placed are an extra: a server that doesn't
+    /// know the endpoint, or a failed read, only leaves that section as it
+    /// was and never raises the load error. It is awaited last, so a slow
+    /// answer doesn't hold back the orders and executions.
     func load() async {
         inFlightReloads += 1
         defer { inFlightReloads -= 1 }
         async let ordersResult = api.fetchOrders()
         async let executionsResult = api.fetchExecutions()
+        async let unplacedResult = api.fetchUnplacedOrders()
 
         var loadedOrders: [OrderStatus]?
         var loadedExecutions: [ExecutionRecord]?
@@ -261,6 +277,11 @@ final class OrdersViewModel {
             logger.error("Failed to refresh orders: \(encounteredError, privacy: .public)")
         }
         errorMessage = encounteredError
+        do {
+            unplacedOrders = try await unplacedResult
+        } catch {
+            logger.notice("Orders that were not placed can't be read: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// Confirm ``review`` through the ``OrderSubmitter`` (write-ahead,
@@ -366,6 +387,16 @@ final class OrdersViewModel {
         }
         let sorted = scoped.sorted { $0.createdAt > $1.createdAt }
         return Array(sorted.prefix(limit))
+    }
+
+    static func filterUnplaced(
+        orders: [UnplacedOrder],
+        selectedWalletPublicId: String?
+    ) -> [UnplacedOrder] {
+        let scoped = orders.filter { order in
+            walletMatches(rowWalletId: order.walletPublicId, selected: selectedWalletPublicId)
+        }
+        return scoped.sorted { $0.createdAt > $1.createdAt }
     }
 
     static func filterFills(
