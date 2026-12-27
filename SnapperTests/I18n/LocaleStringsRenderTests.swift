@@ -59,7 +59,8 @@ final class LocaleStringsRenderTests: XCTestCase {
         let keys = [
             "alerts.body.order_fill_full", "alerts.body.order_fill_full_quoted",
             "alerts.body.order_rejected", "alerts.body.margin_warning",
-            "alerts.body.order_unknown", "alerts.body.order_unknown_unresolved"
+            "alerts.body.order_unknown", "alerts.body.order_unknown_unresolved",
+            "alerts.body.order_manual_check"
         ]
         let translatedSide = LocaleStrings.localized("alerts.argument.side.buy", in: .pl)
         XCTAssertNotEqual(translatedSide, "alerts.argument.side.buy")
@@ -169,5 +170,44 @@ final class LocaleStringsRenderTests: XCTestCase {
             args: []
         )
         XCTAssertEqual(result, "alerts.title.does_not_exist")
+    }
+
+    func testUrgentSafetyAlertsAndTypesLocalizeInPolish() {
+        XCTAssertEqual(
+            AlertsView.alertTypeValue("live_halt_latched", in: .pl),
+            "Handel na żywo zatrzymany"
+        )
+        XCTAssertEqual(
+            AlertsView.alertTypeValue("drift", in: .pl),
+            "Odchylenie portfela"
+        )
+        XCTAssertEqual(
+            AlertsView.alertTypeValue("order_unknown", in: .pl),
+            "Stan zlecenia nieznany"
+        )
+        let cancelBody = LocaleStrings.render(
+            "alerts.body.order_cancel_unknown",
+            in: .pl,
+            args: ["BTC-EUR", "ex-1", "ambiguous venue response"]
+        )
+        XCTAssertTrue(cancelBody.contains("Niejednoznaczna odpowiedź giełdy"))
+        XCTAssertFalse(cancelBody.contains("%@"))
+
+        let haltKnown = LocaleStrings.render(
+            "alerts.body.live_halt_protection_known",
+            in: .pl,
+            args: ["none confirmed", "none"]
+        )
+        XCTAssertTrue(haltKnown.contains("brak potwierdzonych"))
+        XCTAssertTrue(haltKnown.contains("Otwarte pozycje: brak."))
+
+        let haltPartial = LocaleStrings.render(
+            "alerts.body.live_halt_protection_partial",
+            in: .pl,
+            args: ["BTC-EUR limit (o1)", "pending", "unknown"]
+        )
+        XCTAssertTrue(haltPartial.contains("BTC-EUR limit (o1)"))
+        XCTAssertTrue(haltPartial.contains("w toku"))
+        XCTAssertTrue(haltPartial.contains("nieznane"))
     }
 }
