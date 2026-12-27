@@ -122,10 +122,13 @@ enum LocaleStrings {
     ) -> String {
         let template = localized(key, in: language)
         if template == key { return key }
-        if args.isEmpty { return template }
         let normalized = template
             .replacingOccurrences(of: "%lld", with: "%@")
             .replacingOccurrences(of: "%d", with: "%@")
+        let unescaped = normalized.replacingOccurrences(of: "%%", with: "")
+        let requiredCount = unescaped.components(separatedBy: "%@").count - 1
+        if args.count < requiredCount { return key }
+        if requiredCount == 0 { return template }
         let locale = Locale(identifier: language.rawValue)
         let cvargs: [CVarArg] = args.enumerated().map { index, value in
             localizedArgument(value, at: index, for: key, in: language) as NSString
@@ -143,6 +146,10 @@ enum LocaleStrings {
         for key: String,
         in language: CatalogLanguage
     ) -> String {
+        if haltListSlots[key]?.contains(index) == true,
+           let localizedList = localizeHaltRemainder(value, in: language) {
+            return localizedList
+        }
         let normalized = value.lowercased()
         let argumentKey: String?
         if index == 0, orderBodyKeys.contains(key) {
@@ -156,11 +163,16 @@ enum LocaleStrings {
                 "warning": "alerts.argument.status.warning",
                 "error": "alerts.argument.status.error"
             ][normalized]
-        } else if index == 3, reasonBodyKeys.contains(key) {
+        } else if (index == 3 && reasonBodyKeys.contains(key)) || (index == 2 && key == "alerts.body.order_cancel_unknown") {
             argumentKey = [
                 "unknown reason": "alerts.argument.reason.unknown",
                 "ambiguous venue response": "alerts.argument.reason.ambiguous"
             ][normalized]
+        } else if index == 2, key == "alerts.body.portfolio_drift_resolved_reason" {
+            argumentKey = normalized == "matched" ? "alerts.argument.reason.matched" : nil
+        } else if ((index == 0 || index == 1) && haltSlotZeroOneKeys.contains(key))
+                    || ((index == 1 || index == 2) && haltSlotOneTwoKeys.contains(key)) {
+            argumentKey = haltSummaryTokens[normalized]
         } else {
             argumentKey = nil
         }
@@ -169,13 +181,60 @@ enum LocaleStrings {
         return translated == argumentKey ? value : translated
     }
 
+    private static func localizeHaltRemainder(
+        _ value: String,
+        in language: CatalogLanguage
+    ) -> String? {
+        guard value.hasSuffix(" more)"),
+              let openRange = value.range(of: "(+", options: .backwards) else {
+            return nil
+        }
+        let countStart = openRange.upperBound
+        let suffixStart = value.index(value.endIndex, offsetBy: -6)
+        guard countStart < suffixStart,
+              value[countStart..<suffixStart].allSatisfy(\.isWholeNumber) else {
+            return nil
+        }
+        let prefix: Substring?
+        if openRange.lowerBound == value.startIndex {
+            prefix = nil
+        } else {
+            let space = value.index(before: openRange.lowerBound)
+            guard value[space] == " " else { return nil }
+            prefix = value[..<space]
+        }
+        let moreTemplate = localized("alerts.argument.halt.more_count", in: language)
+        guard moreTemplate != "alerts.argument.halt.more_count" else { return nil }
+        let locale = Locale(identifier: language.rawValue)
+        let count = String(value[countStart..<suffixStart]) as NSString
+        let more = String(format: moreTemplate, locale: locale, count)
+        return prefix.map { "\($0) \(more)" } ?? more
+    }
+
+    private static let haltListSlots: [String: Set<Int>] = [
+        "alerts.body.live_halt_protection_known": [0, 1],
+        "alerts.body.live_halt_protection_known_kept": [0, 1, 2],
+        "alerts.body.live_halt_protection_incomplete": [1],
+        "alerts.body.live_halt_protection_incomplete_kept": [1, 2],
+        "alerts.body.live_halt_protection_partial": [0, 2],
+        "alerts.body.live_halt_protection_partial_kept": [0, 2, 3]
+    ]
+
+    private static let haltSummaryTokens: [String: String] = [
+        "none": "alerts.argument.halt.none",
+        "none confirmed": "alerts.argument.halt.none_confirmed",
+        "pending": "alerts.argument.halt.pending",
+        "unknown": "alerts.argument.halt.unknown"
+    ]
+
     private static let orderBodyKeys: Set<String> = [
         "alerts.body.order_fill_full",
         "alerts.body.order_fill_full_quoted",
         "alerts.body.order_rejected",
         "alerts.body.margin_warning",
         "alerts.body.order_unknown",
-        "alerts.body.order_unknown_unresolved"
+        "alerts.body.order_unknown_unresolved",
+        "alerts.body.order_manual_check"
     ]
 
     private static let reasonBodyKeys: Set<String> = [
@@ -183,6 +242,18 @@ enum LocaleStrings {
         "alerts.body.margin_warning",
         "alerts.body.order_unknown",
         "alerts.body.order_unknown_unresolved"
+    ]
+
+    private static let haltSlotZeroOneKeys: Set<String> = [
+        "alerts.body.live_halt_protection_known",
+        "alerts.body.live_halt_protection_known_kept",
+        "alerts.body.live_halt_protection_incomplete",
+        "alerts.body.live_halt_protection_incomplete_kept"
+    ]
+
+    private static let haltSlotOneTwoKeys: Set<String> = [
+        "alerts.body.live_halt_protection_partial",
+        "alerts.body.live_halt_protection_partial_kept"
     ]
 
     /// Resolve a ``Bundle`` for ``language`` with the same fallback
