@@ -37409,271 +37409,271 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Previously kept reducing order %@ %@ (%@) was cancelled during the live halt (%@)."
+            "value": "The live halt decided to cancel the previously kept reducing order %@ %@ (%@): %@. This does not confirm the cancellation. Check the order at the venue before replacing protection."
           }
         },
         "ga": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cuireadh an t-ordú laghdaithe %@ %@ (%@) a coinníodh roimhe seo ar ceal le linn an stoptha bheo (%@)."
+            "value": "Chinn an stopadh beo an t-ordú laghdaithe %@ %@ (%@) a coinníodh roimhe seo a chur ar ceal: %@. Ní dheimhníonn sé seo an cealú. Seiceáil an t-ordú ag an ionad sula gcuirtear cosaint nua ina áit."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wcześniej zachowane zlecenie redukujące %@ %@ (%@) zostało anulowane podczas zatrzymania handlu (%@)."
+            "value": "Zatrzymanie handlu zdecydowało o anulowaniu wcześniej zachowanego zlecenia redukującego %@ %@ (%@): %@. Nie potwierdza to anulowania. Sprawdź zlecenie na giełdzie przed zastąpieniem ochrony."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die zuvor beibehaltene reduzierende Order %@ %@ (%@) wurde während des Live-Stopps storniert (%@)."
+            "value": "Der Live-Stopp hat entschieden, die zuvor beibehaltene reduzierende Order %@ %@ (%@) zu stornieren: %@. Dies bestätigt die Stornierung nicht. Prüfen Sie die Order an der Börse, bevor Sie den Schutz ersetzen."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "L'ordre de réduction précédemment conservé %@ %@ (%@) a été annulé pendant l'arrêt en direct (%@)."
+            "value": "L'arrêt en direct a décidé d'annuler l'ordre de réduction précédemment conservé %@ %@ (%@) : %@. Cela ne confirme pas l'annulation. Vérifiez l'ordre auprès de la plateforme avant de remplacer la protection."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "La orden reductora conservada previamente %@ %@ (%@) fue cancelada durante la parada en vivo (%@)."
+            "value": "La parada en vivo decidió cancelar la orden reductora conservada previamente %@ %@ (%@): %@. Esto no confirma la cancelación. Verifique la orden en la plataforma antes de reemplazar la protección."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "L'ordine di riduzione precedentemente mantenuto %@ %@ (%@) è stato annullato durante l'arresto live (%@)."
+            "value": "L'arresto live ha deciso di annullare l'ordine di riduzione precedentemente mantenuto %@ %@ (%@): %@. Questo non conferma l'annullamento. Controlla l'ordine sull'exchange prima di sostituire la protezione."
           }
         },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Eerder behouden reducerende order %@ %@ (%@) is geannuleerd tijdens de live-stop (%@)."
+            "value": "De live-stop heeft besloten de eerder behouden reducerende order %@ %@ (%@) te annuleren: %@. Dit bevestigt de annulering niet. Controleer de order op de beurs voordat u de bescherming vervangt."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "A ordem redutora mantida anteriormente %@ %@ (%@) foi cancelada durante a parada ao vivo (%@)."
+            "value": "A parada ao vivo decidiu cancelar a ordem redutora mantida anteriormente %@ %@ (%@): %@. Isso não confirma o cancelamento. Verifique a ordem na corretora antes de substituir a proteção."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tidigare behållen reducerande order %@ %@ (%@) avbröts under livestoppet (%@)."
+            "value": "Livestoppet beslutade att avbryta den tidigare behållna reducerande ordern %@ %@ (%@): %@. Detta bekräftar inte avbokningen. Kontrollera ordern på börsen innan du ersätter skyddet."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tidligere beholdt reduserende ordre %@ %@ (%@) ble kansellert under live-stoppen (%@)."
+            "value": "Live-stoppen besluttet å kansellere den tidligere beholdte reduserende ordren %@ %@ (%@): %@. Dette bekrefter ikke kanselleringen. Sjekk ordren på børsen før du erstatter beskyttelsen."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tidligere beholdt reducerende ordre %@ %@ (%@) blev annulleret under live-stoppet (%@)."
+            "value": "Live-stoppet besluttede at annullere den tidligere beholdte reducerende ordre %@ %@ (%@): %@. Dette bekræfter ikke annulleringen. Kontrollér ordren på børsen, før beskyttelsen erstattes."
           }
         },
         "fi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aiemmin säilytetty pienentävä toimeksianto %@ %@ (%@) peruutettiin live-pysäytyksen aikana (%@)."
+            "value": "Live-pysäytys päätti peruuttaa aiemmin säilytetyn pienentävän toimeksiannon %@ %@ (%@): %@. Tämä ei vahvista peruutusta. Tarkista toimeksianto pörssissä ennen suojauksen korvaamista."
           }
         },
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dříve ponechaný redukční příkaz %@ %@ (%@) byl během zastavení obchodování zrušen (%@)."
+            "value": "Zastavení obchodování rozhodlo o zrušení dříve ponechaného redukčního příkazu %@ %@ (%@): %@. Toto nepotvrzuje zrušení. Před nahrazením ochrany zkontrolujte příkaz na burze."
           }
         },
         "sk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Predtým ponechaný redukčný príkaz %@ %@ (%@) bol počas zastavenia obchodovania zrušený (%@)."
+            "value": "Zastavenie obchodovania rozhodlo o zrušení predtým ponechaného redukčného príkazu %@ %@ (%@): %@. Toto nepotvrdzuje zrušenie. Pred nahradením ochrany skontrolujte príkaz na burze."
           }
         },
         "hu": {
           "stringUnit": {
             "state": "translated",
-            "value": "A korábban megtartott %@ %@ (%@) csökkentő megbízás az élő leállítás során törölve lett (%@)."
+            "value": "Az élő leállítás úgy döntött, hogy törli a korábban megtartott %@ %@ (%@) csökkentő megbízást: %@. Ez nem erősíti meg a törlést. A védelem pótlása előtt ellenőrizze a megbízást a tőzsdén."
           }
         },
         "ro": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ordinul de reducere păstrat anterior %@ %@ (%@) a fost anulat în timpul opririi live (%@)."
+            "value": "Oprirea live a decis anularea ordinului de reducere păstrat anterior %@ %@ (%@): %@. Aceasta nu confirmă anularea. Verificați ordinul la bursă înainte de a înlocui protecția."
           }
         },
         "hr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prethodno zadržani reducirajući nalog %@ %@ (%@) otkazan je tijekom zaustavljanja uživo (%@)."
+            "value": "Zaustavljanje uživo odlučilo je otkazati prethodno zadržani reducirajući nalog %@ %@ (%@): %@. Ovo ne potvrđuje otkazivanje. Provjerite nalog na burzi prije zamjene zaštite."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Раніше збережений скорочувальний ордер %@ %@ (%@) було скасовано під час зупинки (%@)."
+            "value": "Зупинка торгівлі вирішила скасувати раніше збережений скорочувальний ордер %@ %@ (%@): %@. Це не підтверджує скасування. Перевірте ордер на біржі перед заміною захисту."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ранее сохранённый сокращающий ордер %@ %@ (%@) был отменён во время остановки (%@)."
+            "value": "Остановка торговли решила отменить ранее сохранённый сокращающий ордер %@ %@ (%@): %@. Это не подтверждает отмену. Проверьте ордер на бирже перед заменой защиты."
           }
         },
         "lt": {
           "stringUnit": {
             "state": "translated",
-            "value": "Anksčiau paliktas mažinantis pavedimas %@ %@ (%@) buvo atšauktas sustabdymo metu (%@)."
+            "value": "Sustabdymas nusprendė atšaukti anksčiau paliktą mažinantį pavedimą %@ %@ (%@): %@. Tai nepatvirtina atšaukimo. Prieš pakeisdami apsaugą patikrinkite pavedimą biržoje."
           }
         },
         "lv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Iepriekš paturētais samazinošais rīkojums %@ %@ (%@) tika atcelts apturēšanas laikā (%@)."
+            "value": "Apturēšana nolēma atcelt iepriekš paturēto samazinošo rīkojumu %@ %@ (%@): %@. Tas neapstiprina atcelšanu. Pirms aizsardzības aizstāšanas pārbaudiet rīkojumu biržā."
           }
         },
         "sr-Latn": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prethodno zadržani reducirajući nalog %@ %@ (%@) otkazan je tokom zaustavljanja uživo (%@)."
+            "value": "Zaustavljanje uživo odlučilo je da otkaže prethodno zadržani reducirajući nalog %@ %@ (%@): %@. Ovo ne potvrđuje otkazivanje. Proverite nalog na berzi pre zamene zaštite."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prethodno zadržani reducirajući nalog %@ %@ (%@) otkazan je tokom zaustavljanja uživo (%@)."
+            "value": "Zaustavljanje uživo odlučilo je otkazati prethodno zadržani reducirajući nalog %@ %@ (%@): %@. Ovo ne potvrđuje otkazivanje. Provjerite nalog na berzi prije zamjene zaštite."
           }
         },
         "sq": {
           "stringUnit": {
             "state": "translated",
-            "value": "Urdhri reduktues i mbajtur më parë %@ %@ (%@) u anulua gjatë ndalimit live (%@)."
+            "value": "Ndalimi live vendosi të anulojë urdhrin reduktues të mbajtur më parë %@ %@ (%@): %@. Kjo nuk e konfirmon anulimin. Kontrolloni urdhrin në bursë para se të zëvendësoni mbrojtjen."
           }
         },
         "is": {
           "stringUnit": {
             "state": "translated",
-            "value": "Minnkandi fyrirmæli %@ %@ (%@) sem áður voru varðveitt voru afturkölluð í stöðvun raunviðskipta (%@)."
+            "value": "Stöðvun raunviðskipta ákvað að afturkalla minnkandi fyrirmælin %@ %@ (%@) sem áður voru varðveitt: %@. Þetta staðfestir ekki afturköllunina. Athugaðu fyrirmælin í kauphöllinni áður en vörn er endurnýjuð."
           }
         },
         "el": {
           "stringUnit": {
             "state": "translated",
-            "value": "Η προηγουμένως διατηρημένη εντολή μείωσης %@ %@ (%@) ακυρώθηκε κατά τη διακοπή (%@)."
+            "value": "Η ζωντανή διακοπή αποφάσισε να ακυρώσει τη διατηρημένη εντολή μείωσης %@ %@ (%@): %@. Αυτό δεν επιβεβαιώνει την ακύρωση. Ελέγξτε την εντολή στο ανταλλακτήριο πριν αντικαταστήσετε την προστασία."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Önceden korunan azaltıcı emir %@ %@ (%@) canlı durdurma sırasında iptal edildi (%@)."
+            "value": "Canlı durdurma, önceden korunan azaltıcı emri %@ %@ (%@) iptal etmeye karar verdi: %@. Bu, iptalin gerçekleştiğini doğrulamaz. Korumayı değiştirmeden önce emri borsada kontrol edin."
           }
         },
         "fil": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kinansela ang dating pinanatiling reducing order na %@ %@ (%@) sa panahon ng live halt (%@)."
+            "value": "Nagpasya ang live halt na kanselahin ang dating pinanatiling reducing order na %@ %@ (%@): %@. Hindi nito kinukumpirma ang pagkansela. Suriin ang order sa exchange bago palitan ang proteksyon."
           }
         },
         "ms": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pesanan pengurangan yang dikekalkan sebelum ini %@ %@ (%@) telah dibatalkan semasa hentian langsung (%@)."
+            "value": "Hentian langsung memutuskan untuk membatalkan pesanan pengurangan yang dikekalkan sebelum ini %@ %@ (%@): %@. Ini tidak mengesahkan pembatalan. Semak pesanan di bursa sebelum menggantikan perlindungan."
           }
         },
         "id": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pesanan pengurang yang sebelumnya dipertahankan %@ %@ (%@) dibatalkan selama penghentian live (%@)."
+            "value": "Penghentian live memutuskan untuk membatalkan pesanan pengurang yang sebelumnya dipertahankan %@ %@ (%@): %@. Ini tidak mengonfirmasi pembatalan. Periksa pesanan di bursa sebelum mengganti perlindungan."
           }
         },
         "sw": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agizo la kupunguza lililohifadhiwa awali %@ %@ (%@) limeghairiwa wakati wa kusimamishwa (%@)."
+            "value": "Kusimamishwa kwa biashara kumeamua kughairi agizo la kupunguza lililohifadhiwa awali %@ %@ (%@): %@. Hii haithibitishi kughairiwa. Angalia agizo kwenye soko kabla ya kubadilisha ulinzi."
           }
         },
         "bn": {
           "stringUnit": {
             "state": "translated",
-            "value": "পূর্বে রাখা হ্রাসকারী অর্ডার %@ %@ (%@) লাইভ স্থগিতের সময় বাতিল করা হয়েছে (%@)।"
+            "value": "লাইভ স্থগিত পূর্বে রাখা হ্রাসকারী অর্ডার %@ %@ (%@) বাতিল করার সিদ্ধান্ত নিয়েছে: %@। এটি বাতিল হওয়ার নিশ্চিতকরণ নয়। সুরক্ষা প্রতিস্থাপনের আগে প্ল্যাটফর্মে অর্ডারটি যাচাই করুন।"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此前保留的减仓订单 %@ %@（%@）已在实盘停机期间取消（%@）。"
+            "value": "实盘停机已决定取消此前保留的减仓订单 %@ %@（%@）：%@。这并不确认订单已取消。替换保护订单前，请先前往交易所核查该订单。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "先前保留的減倉訂單 %@ %@（%@）已在實盤停機期間取消（%@）。"
+            "value": "實盤停機已決定取消先前保留的減倉訂單 %@ %@（%@）：%@。這並不確認訂單已取消。替換保護訂單前，請先前往交易所核查該訂單。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "維持されていた縮小注文 %@ %@（%@）はライブ停止中にキャンセルされました（%@）。"
+            "value": "ライブ停止は維持されていた縮小注文 %@ %@（%@）のキャンセルを決定しました: %@。これはキャンセル完了を確認するものではありません。保護注文を置き換える前に取引所で注文を確認してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이전에 유지된 축소 주문 %@ %@ (%@)이(가) 실시간 중지 중 취소되었습니다 (%@)."
+            "value": "실시간 중지가 이전에 유지된 축소 주문 %@ %@ (%@)의 취소를 결정했습니다: %@. 이는 취소 완료를 확인하지 않습니다. 보호 주문을 교체하기 전에 거래소에서 주문을 확인하세요."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "คำสั่งลดสถานะที่คงไว้ก่อนหน้า %@ %@ (%@) ถูกยกเลิกระหว่างหยุดการซื้อขายจริง (%@)"
+            "value": "การหยุดซื้อขายจริงตัดสินใจยกเลิกคำสั่งลดสถานะที่คงไว้ก่อนหน้า %@ %@ (%@): %@ ข้อความนี้ไม่ได้ยืนยันว่าการยกเลิกสำเร็จแล้ว โปรดตรวจสอบคำสั่งที่ตลาดก่อนตั้งคำสั่งป้องกันใหม่"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lệnh giảm vị thế được giữ trước đó %@ %@ (%@) đã bị hủy trong khi dừng giao dịch (%@)."
+            "value": "Dừng giao dịch đã quyết định hủy lệnh giảm vị thế được giữ trước đó %@ %@ (%@): %@. Điều này không xác nhận lệnh đã bị hủy. Hãy kiểm tra lệnh trên sàn trước khi đặt lại lệnh bảo vệ."
           }
         },
         "my": {
           "stringUnit": {
             "state": "translated",
-            "value": "ယခင်ထိန်းသိမ်းထားသော လျှော့ချရေးအော်ဒါ %@ %@ (%@) ကို တိုက်ရိုက်ရပ်တန့်ချိန်အတွင်း ပယ်ဖျက်ခဲ့သည် (%@)။"
+            "value": "တိုက်ရိုက်ရပ်တန့်မှုက ယခင်ထိန်းသိမ်းထားသော လျှော့ချရေးအော်ဒါ %@ %@ (%@) ကို ပယ်ဖျက်ရန် ဆုံးဖြတ်ခဲ့သည်: %@။ ဤသည်မှာ ပယ်ဖျက်ပြီးကြောင်း အတည်ပြုချက် မဟုတ်ပါ။ အကာအကွယ်အသစ် မထည့်သွင်းမီ ပလက်ဖောင်းတွင် အော်ဒါကို စစ်ဆေးပါ။"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "पहले रखा गया घटाने वाला ऑर्डर %@ %@ (%@) लाइव हॉल्ट के दौरान रद्द कर दिया गया (%@)।"
+            "value": "लाइव हॉल्ट ने पहले रखे गए घटाने वाले ऑर्डर %@ %@ (%@) को रद्द करने का निर्णय लिया: %@। यह रद्दीकरण की पुष्टि नहीं करता। सुरक्षा बदलने से पहले एक्सचेंज पर ऑर्डर की जाँच करें।"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تم إلغاء أمر التقليص المحتفظ به سابقًا %@ %@ (%@) أثناء إيقاف التداول المباشر (%@)."
+            "value": "قرر إيقاف التداول المباشر إلغاء أمر التقليص المحتفظ به سابقًا %@ %@ (%@): %@. هذا لا يؤكد الإلغاء. تحقق من الأمر لدى المنصة قبل استبدال الحماية."
           }
         },
         "he": {
           "stringUnit": {
             "state": "translated",
-            "value": "פקודת הצמצום שנשמרה קודם %@ %@ (%@) בוטלה במהלך עצירת המסחר החי (%@)."
+            "value": "עצירת המסחר החי החליטה לבטל את פקודת הצמצום שנשמרה קודם %@ %@ (%@): %@. אין בכך אישור לביטול. בדוק את הפקודה בבורסה לפני החלפת ההגנה."
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "سفارش کاهشی نگه‌داشته‌شده قبلی %@ %@ (%@) در جریان توقف زنده لغو شد (%@)."
+            "value": "توقف زنده تصمیم به لغو سفارش کاهشی نگه‌داشته‌شده قبلی %@ %@ (%@) گرفت: %@. این به معنای تأیید لغو نیست. پیش از جایگزینی حفاظت، سفارش را در صرافی بررسی کنید."
           }
         },
         "hy": {
           "stringUnit": {
             "state": "translated",
-            "value": "Նախկինում պահպանված նվազեցնող պատվերը՝ %@ %@ (%@), չեղարկվել է կանգառի ընթացքում (%@)։"
+            "value": "Առևտրի կանգառը որոշել է չեղարկել նախկինում պահպանված նվազեցնող պատվերը՝ %@ %@ (%@)․ %@։ Սա չի հաստատում չեղարկումը։ Նախքան պաշտպանությունը փոխարինելը ստուգեք պատվերը բորսայում։"
           }
         }
       }
@@ -37684,271 +37684,271 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Previously kept reducing order %@ %@ reduce-only (%@) was cancelled during the live halt (%@)."
+            "value": "The live halt decided to cancel the previously kept reducing order %@ %@ reduce-only (%@): %@. This does not confirm the cancellation. Check the order at the venue before replacing protection."
           }
         },
         "ga": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cuireadh an t-ordú laghdaithe %@ %@ reduce-only (%@) a coinníodh roimhe seo ar ceal le linn an stoptha bheo (%@)."
+            "value": "Chinn an stopadh beo an t-ordú laghdaithe %@ %@ reduce-only (%@) a coinníodh roimhe seo a chur ar ceal: %@. Ní dheimhníonn sé seo an cealú. Seiceáil an t-ordú ag an ionad sula gcuirtear cosaint nua ina áit."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wcześniej zachowane zlecenie redukujące %@ %@ reduce-only (%@) zostało anulowane podczas zatrzymania handlu (%@)."
+            "value": "Zatrzymanie handlu zdecydowało o anulowaniu wcześniej zachowanego zlecenia redukującego %@ %@ reduce-only (%@): %@. Nie potwierdza to anulowania. Sprawdź zlecenie na giełdzie przed zastąpieniem ochrony."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die zuvor beibehaltene reduzierende Order %@ %@ reduce-only (%@) wurde während des Live-Stopps storniert (%@)."
+            "value": "Der Live-Stopp hat entschieden, die zuvor beibehaltene reduzierende Order %@ %@ reduce-only (%@) zu stornieren: %@. Dies bestätigt die Stornierung nicht. Prüfen Sie die Order an der Börse, bevor Sie den Schutz ersetzen."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "L'ordre de réduction précédemment conservé %@ %@ reduce-only (%@) a été annulé pendant l'arrêt en direct (%@)."
+            "value": "L'arrêt en direct a décidé d'annuler l'ordre de réduction précédemment conservé %@ %@ reduce-only (%@) : %@. Cela ne confirme pas l'annulation. Vérifiez l'ordre auprès de la plateforme avant de remplacer la protection."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "La orden reductora conservada previamente %@ %@ reduce-only (%@) fue cancelada durante la parada en vivo (%@)."
+            "value": "La parada en vivo decidió cancelar la orden reductora conservada previamente %@ %@ reduce-only (%@): %@. Esto no confirma la cancelación. Verifique la orden en la plataforma antes de reemplazar la protección."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "L'ordine di riduzione precedentemente mantenuto %@ %@ reduce-only (%@) è stato annullato durante l'arresto live (%@)."
+            "value": "L'arresto live ha deciso di annullare l'ordine di riduzione precedentemente mantenuto %@ %@ reduce-only (%@): %@. Questo non conferma l'annullamento. Controlla l'ordine sull'exchange prima di sostituire la protezione."
           }
         },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Eerder behouden reducerende order %@ %@ reduce-only (%@) is geannuleerd tijdens de live-stop (%@)."
+            "value": "De live-stop heeft besloten de eerder behouden reducerende order %@ %@ reduce-only (%@) te annuleren: %@. Dit bevestigt de annulering niet. Controleer de order op de beurs voordat u de bescherming vervangt."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "A ordem redutora mantida anteriormente %@ %@ reduce-only (%@) foi cancelada durante a parada ao vivo (%@)."
+            "value": "A parada ao vivo decidiu cancelar a ordem redutora mantida anteriormente %@ %@ reduce-only (%@): %@. Isso não confirma o cancelamento. Verifique a ordem na corretora antes de substituir a proteção."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tidigare behållen reducerande order %@ %@ reduce-only (%@) avbröts under livestoppet (%@)."
+            "value": "Livestoppet beslutade att avbryta den tidigare behållna reducerande ordern %@ %@ reduce-only (%@): %@. Detta bekräftar inte avbokningen. Kontrollera ordern på börsen innan du ersätter skyddet."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tidligere beholdt reduserende ordre %@ %@ reduce-only (%@) ble kansellert under live-stoppen (%@)."
+            "value": "Live-stoppen besluttet å kansellere den tidligere beholdte reduserende ordren %@ %@ reduce-only (%@): %@. Dette bekrefter ikke kanselleringen. Sjekk ordren på børsen før du erstatter beskyttelsen."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tidligere beholdt reducerende ordre %@ %@ reduce-only (%@) blev annulleret under live-stoppet (%@)."
+            "value": "Live-stoppet besluttede at annullere den tidligere beholdte reducerende ordre %@ %@ reduce-only (%@): %@. Dette bekræfter ikke annulleringen. Kontrollér ordren på børsen, før beskyttelsen erstattes."
           }
         },
         "fi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aiemmin säilytetty pienentävä toimeksianto %@ %@ reduce-only (%@) peruutettiin live-pysäytyksen aikana (%@)."
+            "value": "Live-pysäytys päätti peruuttaa aiemmin säilytetyn pienentävän toimeksiannon %@ %@ reduce-only (%@): %@. Tämä ei vahvista peruutusta. Tarkista toimeksianto pörssissä ennen suojauksen korvaamista."
           }
         },
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dříve ponechaný redukční příkaz %@ %@ reduce-only (%@) byl během zastavení obchodování zrušen (%@)."
+            "value": "Zastavení obchodování rozhodlo o zrušení dříve ponechaného redukčního příkazu %@ %@ reduce-only (%@): %@. Toto nepotvrzuje zrušení. Před nahrazením ochrany zkontrolujte příkaz na burze."
           }
         },
         "sk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Predtým ponechaný redukčný príkaz %@ %@ reduce-only (%@) bol počas zastavenia obchodovania zrušený (%@)."
+            "value": "Zastavenie obchodovania rozhodlo o zrušení predtým ponechaného redukčného príkazu %@ %@ reduce-only (%@): %@. Toto nepotvrdzuje zrušenie. Pred nahradením ochrany skontrolujte príkaz na burze."
           }
         },
         "hu": {
           "stringUnit": {
             "state": "translated",
-            "value": "A korábban megtartott %@ %@ reduce-only (%@) csökkentő megbízás az élő leállítás során törölve lett (%@)."
+            "value": "Az élő leállítás úgy döntött, hogy törli a korábban megtartott %@ %@ reduce-only (%@) csökkentő megbízást: %@. Ez nem erősíti meg a törlést. A védelem pótlása előtt ellenőrizze a megbízást a tőzsdén."
           }
         },
         "ro": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ordinul de reducere păstrat anterior %@ %@ reduce-only (%@) a fost anulat în timpul opririi live (%@)."
+            "value": "Oprirea live a decis anularea ordinului de reducere păstrat anterior %@ %@ reduce-only (%@): %@. Aceasta nu confirmă anularea. Verificați ordinul la bursă înainte de a înlocui protecția."
           }
         },
         "hr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prethodno zadržani reducirajući nalog %@ %@ reduce-only (%@) otkazan je tijekom zaustavljanja uživo (%@)."
+            "value": "Zaustavljanje uživo odlučilo je otkazati prethodno zadržani reducirajući nalog %@ %@ reduce-only (%@): %@. Ovo ne potvrđuje otkazivanje. Provjerite nalog na burzi prije zamjene zaštite."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Раніше збережений скорочувальний ордер %@ %@ reduce-only (%@) було скасовано під час зупинки (%@)."
+            "value": "Зупинка торгівлі вирішила скасувати раніше збережений скорочувальний ордер %@ %@ reduce-only (%@): %@. Це не підтверджує скасування. Перевірте ордер на біржі перед заміною захисту."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ранее сохранённый сокращающий ордер %@ %@ reduce-only (%@) был отменён во время остановки (%@)."
+            "value": "Остановка торговли решила отменить ранее сохранённый сокращающий ордер %@ %@ reduce-only (%@): %@. Это не подтверждает отмену. Проверьте ордер на бирже перед заменой защиты."
           }
         },
         "lt": {
           "stringUnit": {
             "state": "translated",
-            "value": "Anksčiau paliktas mažinantis pavedimas %@ %@ reduce-only (%@) buvo atšauktas sustabdymo metu (%@)."
+            "value": "Sustabdymas nusprendė atšaukti anksčiau paliktą mažinantį pavedimą %@ %@ reduce-only (%@): %@. Tai nepatvirtina atšaukimo. Prieš pakeisdami apsaugą patikrinkite pavedimą biržoje."
           }
         },
         "lv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Iepriekš paturētais samazinošais rīkojums %@ %@ reduce-only (%@) tika atcelts apturēšanas laikā (%@)."
+            "value": "Apturēšana nolēma atcelt iepriekš paturēto samazinošo rīkojumu %@ %@ reduce-only (%@): %@. Tas neapstiprina atcelšanu. Pirms aizsardzības aizstāšanas pārbaudiet rīkojumu biržā."
           }
         },
         "sr-Latn": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prethodno zadržani reducirajući nalog %@ %@ reduce-only (%@) otkazan je tokom zaustavljanja uživo (%@)."
+            "value": "Zaustavljanje uživo odlučilo je da otkaže prethodno zadržani reducirajući nalog %@ %@ reduce-only (%@): %@. Ovo ne potvrđuje otkazivanje. Proverite nalog na berzi pre zamene zaštite."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prethodno zadržani reducirajući nalog %@ %@ reduce-only (%@) otkazan je tokom zaustavljanja uživo (%@)."
+            "value": "Zaustavljanje uživo odlučilo je otkazati prethodno zadržani reducirajući nalog %@ %@ reduce-only (%@): %@. Ovo ne potvrđuje otkazivanje. Provjerite nalog na berzi prije zamjene zaštite."
           }
         },
         "sq": {
           "stringUnit": {
             "state": "translated",
-            "value": "Urdhri reduktues i mbajtur më parë %@ %@ reduce-only (%@) u anulua gjatë ndalimit live (%@)."
+            "value": "Ndalimi live vendosi të anulojë urdhrin reduktues të mbajtur më parë %@ %@ reduce-only (%@): %@. Kjo nuk e konfirmon anulimin. Kontrolloni urdhrin në bursë para se të zëvendësoni mbrojtjen."
           }
         },
         "is": {
           "stringUnit": {
             "state": "translated",
-            "value": "Minnkandi fyrirmæli %@ %@ reduce-only (%@) sem áður voru varðveitt voru afturkölluð í stöðvun raunviðskipta (%@)."
+            "value": "Stöðvun raunviðskipta ákvað að afturkalla minnkandi fyrirmælin %@ %@ reduce-only (%@) sem áður voru varðveitt: %@. Þetta staðfestir ekki afturköllunina. Athugaðu fyrirmælin í kauphöllinni áður en vörn er endurnýjuð."
           }
         },
         "el": {
           "stringUnit": {
             "state": "translated",
-            "value": "Η προηγουμένως διατηρημένη εντολή μείωσης %@ %@ reduce-only (%@) ακυρώθηκε κατά τη διακοπή (%@)."
+            "value": "Η ζωντανή διακοπή αποφάσισε να ακυρώσει τη διατηρημένη εντολή μείωσης %@ %@ reduce-only (%@): %@. Αυτό δεν επιβεβαιώνει την ακύρωση. Ελέγξτε την εντολή στο ανταλλακτήριο πριν αντικαταστήσετε την προστασία."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Önceden korunan azaltıcı emir %@ %@ reduce-only (%@) canlı durdurma sırasında iptal edildi (%@)."
+            "value": "Canlı durdurma, önceden korunan azaltıcı emri %@ %@ reduce-only (%@) iptal etmeye karar verdi: %@. Bu, iptalin gerçekleştiğini doğrulamaz. Korumayı değiştirmeden önce emri borsada kontrol edin."
           }
         },
         "fil": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kinansela ang dating pinanatiling reducing order na %@ %@ reduce-only (%@) sa panahon ng live halt (%@)."
+            "value": "Nagpasya ang live halt na kanselahin ang dating pinanatiling reducing order na %@ %@ reduce-only (%@): %@. Hindi nito kinukumpirma ang pagkansela. Suriin ang order sa exchange bago palitan ang proteksyon."
           }
         },
         "ms": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pesanan pengurangan yang dikekalkan sebelum ini %@ %@ reduce-only (%@) telah dibatalkan semasa hentian langsung (%@)."
+            "value": "Hentian langsung memutuskan untuk membatalkan pesanan pengurangan yang dikekalkan sebelum ini %@ %@ reduce-only (%@): %@. Ini tidak mengesahkan pembatalan. Semak pesanan di bursa sebelum menggantikan perlindungan."
           }
         },
         "id": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pesanan pengurang yang sebelumnya dipertahankan %@ %@ reduce-only (%@) dibatalkan selama penghentian live (%@)."
+            "value": "Penghentian live memutuskan untuk membatalkan pesanan pengurang yang sebelumnya dipertahankan %@ %@ reduce-only (%@): %@. Ini tidak mengonfirmasi pembatalan. Periksa pesanan di bursa sebelum mengganti perlindungan."
           }
         },
         "sw": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agizo la kupunguza lililohifadhiwa awali %@ %@ reduce-only (%@) limeghairiwa wakati wa kusimamishwa (%@)."
+            "value": "Kusimamishwa kwa biashara kumeamua kughairi agizo la kupunguza lililohifadhiwa awali %@ %@ reduce-only (%@): %@. Hii haithibitishi kughairiwa. Angalia agizo kwenye soko kabla ya kubadilisha ulinzi."
           }
         },
         "bn": {
           "stringUnit": {
             "state": "translated",
-            "value": "পূর্বে রাখা হ্রাসকারী অর্ডার %@ %@ reduce-only (%@) লাইভ স্থগিতের সময় বাতিল করা হয়েছে (%@)।"
+            "value": "লাইভ স্থগিত পূর্বে রাখা হ্রাসকারী অর্ডার %@ %@ reduce-only (%@) বাতিল করার সিদ্ধান্ত নিয়েছে: %@। এটি বাতিল হওয়ার নিশ্চিতকরণ নয়। সুরক্ষা প্রতিস্থাপনের আগে প্ল্যাটফর্মে অর্ডারটি যাচাই করুন।"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此前保留的减仓订单 %@ %@ reduce-only（%@）已在实盘停机期间取消（%@）。"
+            "value": "实盘停机已决定取消此前保留的减仓订单 %@ %@ reduce-only（%@）：%@。这并不确认订单已取消。替换保护订单前，请先前往交易所核查该订单。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "先前保留的減倉訂單 %@ %@ reduce-only（%@）已在實盤停機期間取消（%@）。"
+            "value": "實盤停機已決定取消先前保留的減倉訂單 %@ %@ reduce-only（%@）：%@。這並不確認訂單已取消。替換保護訂單前，請先前往交易所核查該訂單。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "維持されていた縮小注文 %@ %@ reduce-only（%@）はライブ停止中にキャンセルされました（%@）。"
+            "value": "ライブ停止は維持されていた縮小注文 %@ %@ reduce-only（%@）のキャンセルを決定しました: %@。これはキャンセル完了を確認するものではありません。保護注文を置き換える前に取引所で注文を確認してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이전에 유지된 축소 주문 %@ %@ reduce-only (%@)이(가) 실시간 중지 중 취소되었습니다 (%@)."
+            "value": "실시간 중지가 이전에 유지된 축소 주문 %@ %@ reduce-only (%@)의 취소를 결정했습니다: %@. 이는 취소 완료를 확인하지 않습니다. 보호 주문을 교체하기 전에 거래소에서 주문을 확인하세요."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "คำสั่งลดสถานะที่คงไว้ก่อนหน้า %@ %@ reduce-only (%@) ถูกยกเลิกระหว่างหยุดการซื้อขายจริง (%@)"
+            "value": "การหยุดซื้อขายจริงตัดสินใจยกเลิกคำสั่งลดสถานะที่คงไว้ก่อนหน้า %@ %@ reduce-only (%@): %@ ข้อความนี้ไม่ได้ยืนยันว่าการยกเลิกสำเร็จแล้ว โปรดตรวจสอบคำสั่งที่ตลาดก่อนตั้งคำสั่งป้องกันใหม่"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lệnh giảm vị thế được giữ trước đó %@ %@ reduce-only (%@) đã bị hủy trong khi dừng giao dịch (%@)."
+            "value": "Dừng giao dịch đã quyết định hủy lệnh giảm vị thế được giữ trước đó %@ %@ reduce-only (%@): %@. Điều này không xác nhận lệnh đã bị hủy. Hãy kiểm tra lệnh trên sàn trước khi đặt lại lệnh bảo vệ."
           }
         },
         "my": {
           "stringUnit": {
             "state": "translated",
-            "value": "ယခင်ထိန်းသိမ်းထားသော လျှော့ချရေးအော်ဒါ %@ %@ reduce-only (%@) ကို တိုက်ရိုက်ရပ်တန့်ချိန်အတွင်း ပယ်ဖျက်ခဲ့သည် (%@)။"
+            "value": "တိုက်ရိုက်ရပ်တန့်မှုက ယခင်ထိန်းသိမ်းထားသော လျှော့ချရေးအော်ဒါ %@ %@ reduce-only (%@) ကို ပယ်ဖျက်ရန် ဆုံးဖြတ်ခဲ့သည်: %@။ ဤသည်မှာ ပယ်ဖျက်ပြီးကြောင်း အတည်ပြုချက် မဟုတ်ပါ။ အကာအကွယ်အသစ် မထည့်သွင်းမီ ပလက်ဖောင်းတွင် အော်ဒါကို စစ်ဆေးပါ။"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "पहले रखा गया घटाने वाला ऑर्डर %@ %@ reduce-only (%@) लाइव हॉल्ट के दौरान रद्द कर दिया गया (%@)।"
+            "value": "लाइव हॉल्ट ने पहले रखे गए घटाने वाले ऑर्डर %@ %@ reduce-only (%@) को रद्द करने का निर्णय लिया: %@। यह रद्दीकरण की पुष्टि नहीं करता। सुरक्षा बदलने से पहले एक्सचेंज पर ऑर्डर की जाँच करें।"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تم إلغاء أمر التقليص المحتفظ به سابقًا %@ %@ reduce-only (%@) أثناء إيقاف التداول المباشر (%@)."
+            "value": "قرر إيقاف التداول المباشر إلغاء أمر التقليص المحتفظ به سابقًا %@ %@ reduce-only (%@): %@. هذا لا يؤكد الإلغاء. تحقق من الأمر لدى المنصة قبل استبدال الحماية."
           }
         },
         "he": {
           "stringUnit": {
             "state": "translated",
-            "value": "פקודת הצמצום שנשמרה קודם %@ %@ reduce-only (%@) בוטלה במהלך עצירת המסחר החי (%@)."
+            "value": "עצירת המסחר החי החליטה לבטל את פקודת הצמצום שנשמרה קודם %@ %@ reduce-only (%@): %@. אין בכך אישור לביטול. בדוק את הפקודה בבורסה לפני החלפת ההגנה."
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "سفارش کاهشی نگه‌داشته‌شده قبلی %@ %@ reduce-only (%@) در جریان توقف زنده لغو شد (%@)."
+            "value": "توقف زنده تصمیم به لغو سفارش کاهشی نگه‌داشته‌شده قبلی %@ %@ reduce-only (%@) گرفت: %@. این به معنای تأیید لغو نیست. پیش از جایگزینی حفاظت، سفارش را در صرافی بررسی کنید."
           }
         },
         "hy": {
           "stringUnit": {
             "state": "translated",
-            "value": "Նախկինում պահպանված նվազեցնող պատվերը՝ %@ %@ reduce-only (%@), չեղարկվել է կանգառի ընթացքում (%@)։"
+            "value": "Առևտրի կանգառը որոշել է չեղարկել նախկինում պահպանված նվազեցնող պատվերը՝ %@ %@ reduce-only (%@)․ %@։ Սա չի հաստատում չեղարկումը։ Նախքան պաշտպանությունը փոխարինելը ստուգեք պատվերը բորսայում։"
           }
         }
       }
@@ -51984,271 +51984,271 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kept live halt order cancelled"
+            "value": "Live halt no longer keeps an order"
           }
         },
         "ga": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ordú coinnithe le linn stoptha beo curtha ar ceal"
+            "value": "Ní choinníonn an stopadh beo ordú a thuilleadh"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zachowane zlecenie z zatrzymania handlu anulowane"
+            "value": "Zatrzymanie handlu nie zachowuje już zlecenia"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beibehaltene Live-Stopp-Order storniert"
+            "value": "Live-Stopp behält eine Order nicht mehr bei"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ordre conservé pendant l'arrêt en direct annulé"
+            "value": "L'arrêt en direct ne conserve plus un ordre"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Orden conservada en parada en vivo cancelada"
+            "value": "La parada en vivo ya no conserva una orden"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ordine mantenuto durante l'arresto live annullato"
+            "value": "L'arresto live non mantiene più un ordine"
           }
         },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Behouden order tijdens live-stop geannuleerd"
+            "value": "Live-stop behoudt een order niet langer"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ordem mantida na parada ao vivo cancelada"
+            "value": "A parada ao vivo não mantém mais uma ordem"
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Behållen order under livestopp avbruten"
+            "value": "Livestoppet behåller inte längre en order"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beholdt ordre under live-stopp kansellert"
+            "value": "Live-stopp beholder ikke lenger en ordre"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beholdt ordre under live-stop annulleret"
+            "value": "Live-stop beholder ikke længere en ordre"
           }
         },
         "fi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Live-pysäytyksessä säilytetty toimeksianto peruutettu"
+            "value": "Live-pysäytys ei enää säilytä toimeksiantoa"
           }
         },
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ponechaný příkaz při zastavení obchodování zrušen"
+            "value": "Zastavení obchodování již příkaz neponechává"
           }
         },
         "sk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ponechaný príkaz pri zastavení obchodovania zrušený"
+            "value": "Zastavenie obchodovania už príkaz neponecháva"
           }
         },
         "hu": {
           "stringUnit": {
             "state": "translated",
-            "value": "Megtartott élő leállítási megbízás törölve"
+            "value": "Az élő leállítás már nem tart meg egy megbízást"
           }
         },
         "ro": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ordinul păstrat la oprirea live a fost anulat"
+            "value": "Oprirea live nu mai păstrează un ordin"
           }
         },
         "hr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zadržani nalog pri zaustavljanju uživo otkazan"
+            "value": "Zaustavljanje uživo više ne zadržava nalog"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Збережений ордер під час зупинки скасовано"
+            "value": "Зупинка торгівлі більше не зберігає ордер"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сохранённый при остановке ордер отменён"
+            "value": "Остановка торговли больше не сохраняет ордер"
           }
         },
         "lt": {
           "stringUnit": {
             "state": "translated",
-            "value": "Paliktas sustabdymo pavedimas atšauktas"
+            "value": "Sustabdymas nebepalieka pavedimo"
           }
         },
         "lv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apturēšanas laikā paturētais rīkojums atcelts"
+            "value": "Apturēšana vairs nepatur rīkojumu"
           }
         },
         "sr-Latn": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zadržani nalog pri zaustavljanju uživo otkazan"
+            "value": "Zaustavljanje uživo više ne zadržava nalog"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zadržani nalog pri zaustavljanju uživo otkazan"
+            "value": "Zaustavljanje uživo više ne zadržava nalog"
           }
         },
         "sq": {
           "stringUnit": {
             "state": "translated",
-            "value": "Urdhri i mbajtur gjatë ndalimit live u anulua"
+            "value": "Ndalimi live nuk e mban më një urdhër"
           }
         },
         "is": {
           "stringUnit": {
             "state": "translated",
-            "value": "Varðveitt fyrirmæli í stöðvun raunviðskipta afturkölluð"
+            "value": "Stöðvun raunviðskipta varðveitir ekki lengur fyrirmæli"
           }
         },
         "el": {
           "stringUnit": {
             "state": "translated",
-            "value": "Η διατηρημένη εντολή διακοπής ακυρώθηκε"
+            "value": "Η διακοπή δεν διατηρεί πλέον μια εντολή"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Canlı durdurmada korunan emir iptal edildi"
+            "value": "Canlı durdurma artık bir emri korumuyor"
           }
         },
         "fil": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kinansela ang pinanatiling order sa live halt"
+            "value": "Hindi na pinananatili ng live halt ang isang order"
           }
         },
         "ms": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pesanan dikekalkan semasa hentian langsung dibatalkan"
+            "value": "Hentian langsung tidak lagi mengekalkan pesanan"
           }
         },
         "id": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pesanan yang dipertahankan saat penghentian live dibatalkan"
+            "value": "Penghentian live tidak lagi mempertahankan pesanan"
           }
         },
         "sw": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agizo lililohifadhiwa wakati wa kusimamishwa limeghairiwa"
+            "value": "Kusimamishwa hakuhifadhi tena agizo"
           }
         },
         "bn": {
           "stringUnit": {
             "state": "translated",
-            "value": "লাইভ স্থগিতে রাখা অর্ডার বাতিল হয়েছে"
+            "value": "লাইভ স্থগিত আর কোনো অর্ডার ধরে রাখছে না"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "实盘停机期间保留的订单已取消"
+            "value": "实盘停机不再保留该订单"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "實盤停機期間保留的訂單已取消"
+            "value": "實盤停機不再保留該訂單"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ライブ停止中に維持された注文がキャンセルされました"
+            "value": "ライブ停止が注文の維持を終了しました"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "실시간 중지 중 유지된 주문이 취소됨"
+            "value": "실시간 중지가 더 이상 주문을 유지하지 않음"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "คำสั่งที่คงไว้ระหว่างหยุดการซื้อขายถูกยกเลิกแล้ว"
+            "value": "การหยุดซื้อขายจริงไม่คงคำสั่งไว้อีกต่อไป"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lệnh giữ lại khi dừng giao dịch đã bị hủy"
+            "value": "Dừng giao dịch không còn giữ lại lệnh"
           }
         },
         "my": {
           "stringUnit": {
             "state": "translated",
-            "value": "တိုက်ရိုက်ရပ်တန့်ချိန် ဆက်ထိန်းထားသော အော်ဒါ ပယ်ဖျက်ခံရသည်"
+            "value": "တိုက်ရိုက်ရပ်တန့်မှုက အော်ဒါကို ဆက်မထိန်းထားတော့ပါ"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "लाइव हॉल्ट में रखा गया ऑर्डर रद्द हुआ"
+            "value": "लाइव हॉल्ट अब किसी ऑर्डर को बनाए नहीं रखता"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تم إلغاء الأمر المحتفظ به أثناء إيقاف التداول المباشر"
+            "value": "إيقاف التداول المباشر لم يعد يحتفظ بأمر"
           }
         },
         "he": {
           "stringUnit": {
             "state": "translated",
-            "value": "פקודה שנשמרה בעצירת המסחר בוטלה"
+            "value": "עצירת המסחר אינה שומרת עוד על פקודה"
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "سفارش نگه‌داشته در توقف زنده لغو شد"
+            "value": "توقف زنده دیگر سفارشی را نگه نمی‌دارد"
           }
         },
         "hy": {
           "stringUnit": {
             "state": "translated",
-            "value": "Կանգառի ժամանակ պահպանված պատվերը չեղարկվել է"
+            "value": "Կանգառն այլևս չի պահպանում պատվերը"
           }
         }
       }
