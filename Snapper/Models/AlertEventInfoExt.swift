@@ -31,6 +31,7 @@ extension AlertEventInfo {
     func displayTitle(in language: CatalogLanguage) -> String {
         renderOrFallback(
             key: titleLocKey,
+            expectedPrefix: "alerts.title.",
             args: titleLocArgs,
             fallback: title,
             language: language
@@ -42,6 +43,7 @@ extension AlertEventInfo {
     func displayBody(in language: CatalogLanguage) -> String {
         renderOrFallback(
             key: bodyLocKey,
+            expectedPrefix: "alerts.body.",
             args: bodyLocArgs,
             fallback: body,
             language: language
@@ -50,11 +52,12 @@ extension AlertEventInfo {
 
     private func renderOrFallback(
         key: String?,
+        expectedPrefix: String,
         args: [String]?,
         fallback: String,
         language: CatalogLanguage
     ) -> String {
-        guard let key, !key.isEmpty else { return fallback }
+        guard let key, key.hasPrefix(expectedPrefix) else { return fallback }
         let rendered = LocaleStrings.render(key, in: language, args: args ?? [])
         return rendered == key ? fallback : rendered
     }

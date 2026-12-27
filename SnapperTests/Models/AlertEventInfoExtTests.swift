@@ -142,4 +142,18 @@ final class AlertEventInfoExtTests: XCTestCase {
         XCTAssertEqual(emptyArgsAlert.displayBody(in: .pl), "Server safety body")
         XCTAssertEqual(shortArgsAlert.displayBody(in: .pl), "Server safety body")
     }
+
+    func testNonAlertNamespaceLocKeyFallsBackToServerFields() {
+        let wrongNamespace = makeAlert(
+            title: "Server title",
+            body: "Server safety body",
+            titleLocKey: "alerts.body.order_fill_full",
+            titleLocArgs: [],
+            bodyLocKey: "market.cacheBanner.derivedSnapshot",
+            bodyLocArgs: []
+        )
+
+        XCTAssertEqual(wrongNamespace.displayTitle(in: .pl), "Server title")
+        XCTAssertEqual(wrongNamespace.displayBody(in: .pl), "Server safety body")
+    }
 }
