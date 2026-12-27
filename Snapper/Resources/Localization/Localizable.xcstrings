@@ -33551,6 +33551,282 @@
         }
       }
     },
+    "alerts.argument.halt.more_count": {
+      "comment": "Localized (+N more) remainder suffix for capped live halt protection item lists.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ أخرى)"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(আরও +%@)"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ više)"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ dalších)"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ flere)"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ weitere)"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ ακόμη)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ more)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ más)"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ مورد دیگر)"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ lisää)"
+          }
+        },
+        "fil": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ pa)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ de plus)"
+          }
+        },
+        "ga": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ eile)"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ נוספים)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ और)"
+          }
+        },
+        "hr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ više)"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ további)"
+          }
+        },
+        "hy": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(ևս +%@)"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ lagi)"
+          }
+        },
+        "is": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ í viðbót)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ altri)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(他 +%@ 件)"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(외 +%@건)"
+          }
+        },
+        "lt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(dar +%@)"
+          }
+        },
+        "lv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(vēl +%@)"
+          }
+        },
+        "ms": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ lagi)"
+          }
+        },
+        "my": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(နောက်ထပ် +%@)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ til)"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ meer)"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ więcej)"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ mais)"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ în plus)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(ещё +%@)"
+          }
+        },
+        "sk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ ďalších)"
+          }
+        },
+        "sq": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ të tjera)"
+          }
+        },
+        "sr-Latn": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ više)"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ till)"
+          }
+        },
+        "sw": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ zaidi)"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(อีก +%@)"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ daha)"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(ще +%@)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(+%@ mục nữa)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(另有 +%@ 项)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(另有 +%@ 項)"
+          }
+        }
+      }
+    },
     "alerts.argument.halt.none": {
       "extractionState": "manual",
       "localizations": {
@@ -34922,6 +35198,282 @@
           "stringUnit": {
             "state": "translated",
             "value": "交易所回應含義不明確"
+          }
+        }
+      }
+    },
+    "alerts.argument.reason.matched": {
+      "comment": "Localized reconciliation-matched reason token for portfolio drift resolution alerts.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "متطابق"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "মিলেছে"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "usklađeno"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "shodné"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "stemmende"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "übereinstimmend"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ταυτισμένο"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "matched"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "coincidente"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "منطبق"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "täsmäävä"
+          }
+        },
+        "fil": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tugma"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "concordant"
+          }
+        },
+        "ga": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "comhoiriúnaithe"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "תואם"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "मेल खाता है"
+          }
+        },
+        "hr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "usklađeno"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "egyező"
+          }
+        },
+        "hy": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "համընկել է"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cocok"
+          }
+        },
+        "is": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "samræmt"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "concordante"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一致"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "일치"
+          }
+        },
+        "lt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sutampa"
+          }
+        },
+        "lv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sakrīt"
+          }
+        },
+        "ms": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sepadan"
+          }
+        },
+        "my": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ကိုက်ညီသည်"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "samsvarende"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "overeenkomend"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zgodne"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "correspondente"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "concordant"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "совпадает"
+          }
+        },
+        "sk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zhodné"
+          }
+        },
+        "sq": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "përputhur"
+          }
+        },
+        "sr-Latn": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "usklađeno"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "matchad"
+          }
+        },
+        "sw": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "inalingana"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ตรงกัน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "eşleşti"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "збігається"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "khớp"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已匹配"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已匹配"
           }
         }
       }
@@ -46494,7 +47046,7 @@
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Plan %@ dla %@ na %@ nie może jeszcze zamknąć pozycji: %@. Snapper ponawia próby, dopóki cena przekracza poziom stop. Sprawdź pozycję oraz limity albo zamknij ją ręcznie."
+            "value": "Plan %@ dla %@ na %@ nie może jeszcze zamknąć pozycji: %@. Snapper ponawia próby, dopóki cena pozostaje poza poziomem stop. Sprawdź pozycję oraz limity albo zamknij ją ręcznie."
           }
         },
         "de": {
@@ -46506,19 +47058,19 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le plan %@ pour %@ sur %@ ne peut pas encore fermer la position : %@. Snapper réessaie tant que le prix dépasse le stop. Vérifiez la position et les limites, ou fermez-la manuellement."
+            "value": "Le plan %@ pour %@ sur %@ ne peut pas encore fermer la position : %@. Snapper réessaie tant que le prix reste au-delà du stop. Vérifiez la position et les limites, ou fermez-la manuellement."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "El plan %@ para %@ en %@ aún no puede cerrar la posición: %@. Snapper vuelve a intentarlo mientras el precio supere el stop. Revise la posición y los límites, o ciérrela manualmente."
+            "value": "El plan %@ para %@ en %@ aún no puede cerrar la posición: %@. Snapper vuelve a intentarlo mientras el precio permanezca más allá del stop. Revise la posición y los límites, o ciérrela manualmente."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il piano %@ per %@ su %@ non può ancora chiudere la posizione: %@. Snapper riprova finché il prezzo supera lo stop. Controlla la posizione e i limiti, oppure chiudila manualmente."
+            "value": "Il piano %@ per %@ su %@ non può ancora chiudere la posizione: %@. Snapper riprova finché il prezzo rimane oltre lo stop. Controlla la posizione e i limiti, oppure chiudila manualmente."
           }
         },
         "nl": {
@@ -46638,7 +47190,7 @@
         "el": {
           "stringUnit": {
             "state": "translated",
-            "value": "Το πλάνο %@ για %@ στο %@ δεν μπορεί ακόμη να κλείσει τη θέση: %@. Το Snapper προσπαθεί ξανά όσο η τιμή υπερβαίνει το stop. Ελέγξτε τη θέση και τα όρια ή κλείστε την χειροκίνητα."
+            "value": "Το πλάνο %@ για %@ στο %@ δεν μπορεί ακόμη να κλείσει τη θέση: %@. Το Snapper προσπαθεί ξανά όσο η τιμή παραμένει πέρα από το stop. Ελέγξτε τη θέση και τα όρια ή κλείστε την χειροκίνητα."
           }
         },
         "tr": {
@@ -46656,13 +47208,13 @@
         "ms": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pelan %@ untuk %@ pada %@ masih belum dapat menutup posisi: %@. Snapper mencuba lagi selagi harga melepasi stop. Semak posisi dan had, atau tutup secara manual."
+            "value": "Pelan %@ untuk %@ pada %@ masih belum dapat menutup posisi: %@. Snapper mencuba lagi selagi harga berada melangkaui paras stop. Semak posisi dan had, atau tutup secara manual."
           }
         },
         "id": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rencana %@ untuk %@ di %@ belum dapat menutup posisi: %@. Snapper mencoba lagi selama harga melewati stop. Periksa posisi dan batasnya, atau tutup secara manual."
+            "value": "Rencana %@ untuk %@ di %@ belum dapat menutup posisi: %@. Snapper mencoba lagi selama harga berada melampaui batas stop. Periksa posisi dan batasnya, atau tutup secara manual."
           }
         },
         "sw": {
@@ -46674,25 +47226,25 @@
         "bn": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ পরিকল্পনাটি %@ (%@-এ) পজিশনটি এখনও ক্লোজ করতে পারছে না: %@। দাম স্টপ অতিক্রম করে থাকলে Snapper আবার চেষ্টা করে। পজিশন ও সীমা পরীক্ষা করুন অথবা হাতে ক্লোজ করুন।"
+            "value": "%@ পরিকল্পনাটি %@ (%@-এ) পজিশনটি এখনও ক্লোজ করতে পারছে না: %@। দাম স্টপ সীমার বাইরে থাকা পর্যন্ত Snapper আবার চেষ্টা করে। পজিশন ও সীমা পরীক্ষা করুন অথবা হাতে ক্লোজ করুন।"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 计划（针对 %@，位于 %@）暂无法平仓：%@。只要价格越过止损线，Snapper 会持续重试。请检查持仓和限额，或手动平仓。"
+            "value": "%@ 计划（针对 %@，位于 %@）暂无法平仓：%@。只要价格仍处于止损触发区间，Snapper 会持续重试。请检查持仓和限额，或手动平仓。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 計畫（針對 %@，位於 %@）暫無法平倉：%@。只要價格越過停損線，Snapper 會持續重試。請檢查持倉與限額，或手動平倉。"
+            "value": "%@ 計畫（針對 %@，位於 %@）暫無法平倉：%@。只要價格仍處於停損觸發區間，Snapper 會持續重試。請檢查持倉與限額，或手動平倉。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ プラン（%@ / %@）はまだポジションを決済できません: %@。価格がストップを超えている間、Snapper は再試行します。ポジションと制限を確認するか手動で決済してください。"
+            "value": "%@ プラン（%@ / %@）はまだポジションを決済できません: %@。価格がストップ水準の外側にある間、Snapper は再試行します。ポジションと制限を確認するか手動で決済してください。"
           }
         },
         "ko": {
@@ -46704,13 +47256,13 @@
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "แผน %@ สำหรับ %@ บน %@ ยังไม่สามารถปิดสถานะได้: %@ Snapper จะลองใหม่ตราบที่ราคายังเกินระดับ Stop โปรดตรวจสอบสถานะและวงเงิน หรือปิดด้วยตนเอง"
+            "value": "แผน %@ สำหรับ %@ บน %@ ยังไม่สามารถปิดสถานะได้: %@ Snapper จะลองใหม่ตราบที่ราคายังอยู่นอกระดับ Stop โปรดตรวจสอบสถานะและวงเงิน หรือปิดด้วยตนเอง"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kế hoạch %@ cho %@ trên %@ chưa thể đóng vị thế: %@. Snapper sẽ thử lại khi giá vẫn vượt ngưỡng dừng. Hãy kiểm tra vị thế và giới hạn, hoặc đóng thủ công."
+            "value": "Kế hoạch %@ cho %@ trên %@ chưa thể đóng vị thế: %@. Snapper sẽ thử lại khi giá vẫn nằm ngoài ngưỡng dừng. Hãy kiểm tra vị thế và giới hạn, hoặc đóng thủ công."
           }
         },
         "my": {
@@ -46728,7 +47280,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا يمكن لخطة %@ الخاصة بـ %@ على %@ إغلاق المركز بعد: %@. يعاود Snapper المحاولة طالما تجاوز السعر حد الإيقاف. تحقق من المركز والحدود أو أغلقه يدويًا."
+            "value": "لا يمكن لخطة %@ الخاصة بـ %@ على %@ إغلاق المركز بعد: %@. يعاود Snapper المحاولة طالما بقي السعر خارج حد الإيقاف. تحقق من المركز والحدود أو أغلقه يدويًا."
           }
         },
         "he": {

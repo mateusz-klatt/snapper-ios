@@ -122,15 +122,57 @@ enum LocaleStrings {
     ) -> String {
         let template = localized(key, in: language)
         if template == key { return key }
-        if args.isEmpty { return template }
         let normalized = template
             .replacingOccurrences(of: "%lld", with: "%@")
             .replacingOccurrences(of: "%d", with: "%@")
+        let requiredCount = requiredPlaceholderCount(in: normalized)
+        if args.count < requiredCount { return key }
+        if requiredCount == 0 { return template }
         let locale = Locale(identifier: language.rawValue)
         let cvargs: [CVarArg] = args.enumerated().map { index, value in
             localizedArgument(value, at: index, for: key, in: language) as NSString
         }
         return String(format: normalized, locale: locale, arguments: cvargs)
+    }
+
+    private static func requiredPlaceholderCount(in format: String) -> Int {
+        var sequential = 0
+        var maxPositional = 0
+        var cursor = format.startIndex
+        while cursor < format.endIndex {
+            guard format[cursor] == "%" else {
+                cursor = format.index(after: cursor)
+                continue
+            }
+            let next = format.index(after: cursor)
+            guard next < format.endIndex else { break }
+            if format[next] == "%" {
+                cursor = format.index(after: next)
+                continue
+            }
+            if format[next] == "@" {
+                sequential += 1
+                cursor = format.index(after: next)
+                continue
+            }
+            var digitEnd = next
+            while digitEnd < format.endIndex, format[digitEnd].isWholeNumber {
+                digitEnd = format.index(after: digitEnd)
+            }
+            if digitEnd > next,
+               digitEnd < format.endIndex,
+               format[digitEnd] == "$" {
+                let spec = format.index(after: digitEnd)
+                if spec < format.endIndex, format[spec] == "@",
+                   let position = Int(format[next..<digitEnd]) {
+                    maxPositional = max(maxPositional, position)
+                    cursor = format.index(after: spec)
+                    continue
+                }
+            }
+            cursor = next
+        }
+        return max(sequential, maxPositional)
     }
 
     /// Localize only known semantic tokens at the documented argument
@@ -143,6 +185,10 @@ enum LocaleStrings {
         for key: String,
         in language: CatalogLanguage
     ) -> String {
+        if haltListSlots[key]?.contains(index) == true,
+           let localizedList = localizeHaltRemainder(value, in: language) {
+            return localizedList
+        }
         let normalized = value.lowercased()
         let argumentKey: String?
         if index == 0, orderBodyKeys.contains(key) {
@@ -161,6 +207,8 @@ enum LocaleStrings {
                 "unknown reason": "alerts.argument.reason.unknown",
                 "ambiguous venue response": "alerts.argument.reason.ambiguous"
             ][normalized]
+        } else if index == 2, key == "alerts.body.portfolio_drift_resolved_reason" {
+            argumentKey = normalized == "matched" ? "alerts.argument.reason.matched" : nil
         } else if ((index == 0 || index == 1) && haltSlotZeroOneKeys.contains(key))
                     || ((index == 1 || index == 2) && haltSlotOneTwoKeys.contains(key)) {
             argumentKey = haltSummaryTokens[normalized]
@@ -171,6 +219,43 @@ enum LocaleStrings {
         let translated = localized(argumentKey, in: language)
         return translated == argumentKey ? value : translated
     }
+
+    private static func localizeHaltRemainder(
+        _ value: String,
+        in language: CatalogLanguage
+    ) -> String? {
+        guard value.hasSuffix(" more)"),
+              let openRange = value.range(of: "(+", options: .backwards) else {
+            return nil
+        }
+        let countStart = openRange.upperBound
+        let suffixStart = value.index(value.endIndex, offsetBy: -6)
+        guard countStart < suffixStart else { return nil }
+        let countSlice = value[countStart..<suffixStart]
+        guard countSlice.allSatisfy(\.isWholeNumber) else { return nil }
+        if openRange.lowerBound > value.startIndex {
+            let before = value.index(before: openRange.lowerBound)
+            guard value[before] == " " else { return nil }
+            let moreTemplate = localized("alerts.argument.halt.more_count", in: language)
+            guard moreTemplate != "alerts.argument.halt.more_count" else { return nil }
+            let locale = Locale(identifier: language.rawValue)
+            let more = String(format: moreTemplate, locale: locale, String(countSlice) as NSString)
+            return "\(value[..<before]) \(more)"
+        }
+        let moreTemplate = localized("alerts.argument.halt.more_count", in: language)
+        guard moreTemplate != "alerts.argument.halt.more_count" else { return nil }
+        let locale = Locale(identifier: language.rawValue)
+        return String(format: moreTemplate, locale: locale, String(countSlice) as NSString)
+    }
+
+    private static let haltListSlots: [String: Set<Int>] = [
+        "alerts.body.live_halt_protection_known": [0, 1],
+        "alerts.body.live_halt_protection_known_kept": [0, 1, 2],
+        "alerts.body.live_halt_protection_incomplete": [1],
+        "alerts.body.live_halt_protection_incomplete_kept": [1, 2],
+        "alerts.body.live_halt_protection_partial": [0, 2],
+        "alerts.body.live_halt_protection_partial_kept": [0, 2, 3]
+    ]
 
     private static let haltSummaryTokens: [String: String] = [
         "none": "alerts.argument.halt.none",

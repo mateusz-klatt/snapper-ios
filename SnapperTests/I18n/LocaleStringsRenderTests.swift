@@ -209,5 +209,34 @@ final class LocaleStringsRenderTests: XCTestCase {
         XCTAssertTrue(haltPartial.contains("BTC-EUR limit (o1)"))
         XCTAssertTrue(haltPartial.contains("w toku"))
         XCTAssertTrue(haltPartial.contains("nieznane"))
+
+        let haltCapped = LocaleStrings.render(
+            "alerts.body.live_halt_protection_known_kept",
+            in: .pl,
+            args: ["BTC-EUR limit (o1) (+3 more)", "(+2 more)", "ETH-EUR sell 1 limit (k1) (+4 more)"]
+        )
+        XCTAssertTrue(haltCapped.contains("BTC-EUR limit (o1) (+3 więcej)"))
+        XCTAssertTrue(haltCapped.contains("(+2 więcej)"))
+        XCTAssertTrue(haltCapped.contains("ETH-EUR sell 1 limit (k1) (+4 więcej)"))
+        XCTAssertFalse(haltCapped.contains("more)"))
+
+        let driftMatched = LocaleStrings.render(
+            "alerts.body.portfolio_drift_resolved_reason",
+            in: .pl,
+            args: ["Kraken", "w-1", "matched"]
+        )
+        XCTAssertTrue(driftMatched.contains("zgodne"))
+        XCTAssertFalse(driftMatched.contains("matched"))
+    }
+
+    func testMissingOrShortPlaceholderArgsReturnKeySentinel() {
+        XCTAssertEqual(
+            LocaleStrings.render("alerts.body.order_unknown", in: .pl, args: []),
+            "alerts.body.order_unknown"
+        )
+        XCTAssertEqual(
+            LocaleStrings.render("alerts.body.order_unknown", in: .pl, args: ["BUY"]),
+            "alerts.body.order_unknown"
+        )
     }
 }
