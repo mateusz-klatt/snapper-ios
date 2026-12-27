@@ -125,7 +125,8 @@ enum LocaleStrings {
         let normalized = template
             .replacingOccurrences(of: "%lld", with: "%@")
             .replacingOccurrences(of: "%d", with: "%@")
-        let requiredCount = requiredPlaceholderCount(in: normalized)
+        let unescaped = normalized.replacingOccurrences(of: "%%", with: "")
+        let requiredCount = unescaped.components(separatedBy: "%@").count - 1
         if args.count < requiredCount { return key }
         if requiredCount == 0 { return template }
         let locale = Locale(identifier: language.rawValue)
@@ -133,46 +134,6 @@ enum LocaleStrings {
             localizedArgument(value, at: index, for: key, in: language) as NSString
         }
         return String(format: normalized, locale: locale, arguments: cvargs)
-    }
-
-    private static func requiredPlaceholderCount(in format: String) -> Int {
-        var sequential = 0
-        var maxPositional = 0
-        var cursor = format.startIndex
-        while cursor < format.endIndex {
-            guard format[cursor] == "%" else {
-                cursor = format.index(after: cursor)
-                continue
-            }
-            let next = format.index(after: cursor)
-            guard next < format.endIndex else { break }
-            if format[next] == "%" {
-                cursor = format.index(after: next)
-                continue
-            }
-            if format[next] == "@" {
-                sequential += 1
-                cursor = format.index(after: next)
-                continue
-            }
-            var digitEnd = next
-            while digitEnd < format.endIndex, format[digitEnd].isWholeNumber {
-                digitEnd = format.index(after: digitEnd)
-            }
-            if digitEnd > next,
-               digitEnd < format.endIndex,
-               format[digitEnd] == "$" {
-                let spec = format.index(after: digitEnd)
-                if spec < format.endIndex, format[spec] == "@",
-                   let position = Int(format[next..<digitEnd]) {
-                    maxPositional = max(maxPositional, position)
-                    cursor = format.index(after: spec)
-                    continue
-                }
-            }
-            cursor = next
-        }
-        return max(sequential, maxPositional)
     }
 
     /// Localize only known semantic tokens at the documented argument
@@ -230,22 +191,24 @@ enum LocaleStrings {
         }
         let countStart = openRange.upperBound
         let suffixStart = value.index(value.endIndex, offsetBy: -6)
-        guard countStart < suffixStart else { return nil }
-        let countSlice = value[countStart..<suffixStart]
-        guard countSlice.allSatisfy(\.isWholeNumber) else { return nil }
-        if openRange.lowerBound > value.startIndex {
-            let before = value.index(before: openRange.lowerBound)
-            guard value[before] == " " else { return nil }
-            let moreTemplate = localized("alerts.argument.halt.more_count", in: language)
-            guard moreTemplate != "alerts.argument.halt.more_count" else { return nil }
-            let locale = Locale(identifier: language.rawValue)
-            let more = String(format: moreTemplate, locale: locale, String(countSlice) as NSString)
-            return "\(value[..<before]) \(more)"
+        guard countStart < suffixStart,
+              value[countStart..<suffixStart].allSatisfy(\.isWholeNumber) else {
+            return nil
+        }
+        let prefix: Substring?
+        if openRange.lowerBound == value.startIndex {
+            prefix = nil
+        } else {
+            let space = value.index(before: openRange.lowerBound)
+            guard value[space] == " " else { return nil }
+            prefix = value[..<space]
         }
         let moreTemplate = localized("alerts.argument.halt.more_count", in: language)
         guard moreTemplate != "alerts.argument.halt.more_count" else { return nil }
         let locale = Locale(identifier: language.rawValue)
-        return String(format: moreTemplate, locale: locale, String(countSlice) as NSString)
+        let count = String(value[countStart..<suffixStart]) as NSString
+        let more = String(format: moreTemplate, locale: locale, count)
+        return prefix.map { "\($0) \(more)" } ?? more
     }
 
     private static let haltListSlots: [String: Set<Int>] = [
