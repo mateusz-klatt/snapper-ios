@@ -121,6 +121,42 @@ final class OrdersViewTests: XCTestCase {
         XCTAssertEqual(model.submitError, "Actual presentation error")
     }
 
+    /// A small order keeps its digits, a price shows only when there is one,
+    /// and the time follows the app's language, not the phone's.
+    func testUnplacedOrderRowTexts() throws {
+        let market = UnplacedOrder.fixture()
+        XCTAssertTrue(UnplacedOrderRow.sizeText(for: market, locale: .us).contains("0.00006"))
+        XCTAssertTrue(UnplacedOrderRow.sizeText(for: market, locale: .pl).contains("0,00006"))
+        XCTAssertNil(UnplacedOrderRow.priceText(for: market, locale: .us))
+
+        let limit = UnplacedOrder.fixture(price: 46475.5)
+        let price = try XCTUnwrap(UnplacedOrderRow.priceText(for: limit, locale: .us))
+        XCTAssertTrue(price.contains("46,475.5000"))
+
+        let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let created = UnplacedOrderRow.createdText(for: market, locale: .us, timeZone: utc)
+        XCTAssertTrue(created.contains("Nov 14, 2023"), created)
+        XCTAssertTrue(created.contains("10:13"), created)
+        XCTAssertTrue(
+            UnplacedOrderRow.createdText(for: market, locale: .pl, timeZone: utc).contains("22:13")
+        )
+    }
+
+    /// The section draws its rows, and takes no space without any.
+    func testUnplacedOrdersSectionRendersOnlyWithRows() throws {
+        func height(_ orders: [UnplacedOrder]) -> CGFloat {
+            let renderer = ImageRenderer(
+                content: VStack { UnplacedOrdersSection(orders: orders, locale: .us) }.frame(width: 320)
+            )
+            return renderer.uiImage?.size.height ?? 0
+        }
+        let bare = height([.fixture(reason: nil)])
+        let full = height([.fixture(price: 46475.5, reason: "Insufficient funds")])
+        XCTAssertGreaterThan(bare, 0)
+        XCTAssertGreaterThan(full, bare)
+        XCTAssertLessThan(height([]), bare)
+    }
+
     private func makeOrder(
         publicId: String,
         status: String,

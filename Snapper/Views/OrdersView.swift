@@ -11,7 +11,8 @@ import SwiftUI
 ///   members of the backend `OrderStatusEnum` (`new`, `submitted`,
 ///   `open`, `partially_filled`).
 /// - Recent: every order the wallet selection grants visibility to,
-///   newest-first, capped at 50 rows for paging discipline.
+///   newest-first, capped at 50 rows for paging discipline. Above them
+///   stand the orders of the last 24 hours that were not placed.
 /// - Fills: `ExecutionData` rows from `GET /api/executions`.
 ///
 /// Wallet filter: orders + executions both expose
@@ -108,6 +109,10 @@ struct OrdersView: View {
                                 }
                             }
                         case .recent:
+                            UnplacedOrdersSection(
+                                orders: viewModel.filteredUnplaced,
+                                locale: appState.locale
+                            )
                             ForEach(viewModel.filteredRecent, id: \.publicId) { order in
                                 OrderRow(order: order)
                             }
@@ -158,6 +163,9 @@ struct OrdersView: View {
             }
         }
         .onChange(of: submitter.statusCheckRequests) { _, _ in
+            Task { await viewModel?.load() }
+        }
+        .onChange(of: submitter.statusCheckWallet) { _, _ in
             Task { await viewModel?.load() }
         }
         .sheet(item: Self.newOrderPresentationBinding(for: viewModel)) { presentation in
@@ -370,6 +378,101 @@ private struct OrderRow: View {
         default:
             return .brandRed.opacity(0.2)
         }
+    }
+}
+
+/// Orders of the last 24 hours that Snapper didn't send or the venue
+/// refused, each with the reason the backend stored, which is in English.
+/// Renders nothing when there are none.
+struct UnplacedOrdersSection: View {
+    let orders: [UnplacedOrder]
+    let locale: AppLocale
+
+    var body: some View {
+        if !orders.isEmpty {
+            Section {
+                ForEach(orders, id: \.commandPublicId) { order in
+                    UnplacedOrderRow(order: order, locale: locale)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("orders.unplaced.row.\(order.commandPublicId)")
+                }
+            } header: {
+                Text(verbatim: LocaleStrings.localized("orders.unplaced.title", in: locale.catalogLanguage))
+            }
+        }
+    }
+}
+
+struct UnplacedOrderRow: View {
+    let order: UnplacedOrder
+    let locale: AppLocale
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(verbatim: order.instrument)
+                    .font(.headline)
+                Spacer()
+                Text(verbatim: order.status)
+                    .font(.caption)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.lossRed.opacity(0.2))
+                    .cornerRadius(4)
+            }
+            HStack {
+                Text(verbatim: "\(order.side) \(order.orderType)")
+                Spacer()
+                Text(verbatim: Self.sizeText(for: order, locale: locale))
+            }
+            .font(.caption)
+            .foregroundColor(.secondary)
+            if let priceText = Self.priceText(for: order, locale: locale) {
+                Text(verbatim: priceText)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+            Text(verbatim: Self.createdText(for: order, locale: locale))
+                .font(.caption2)
+                .foregroundColor(.secondary)
+            if let reason = order.reason, !reason.isEmpty {
+                Text(verbatim: reason)
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    /// Up to eight decimals, because a small order such as 0.00006 BTC
+    /// would read as 0.0001 with four.
+    static func sizeText(for order: UnplacedOrder, locale: AppLocale) -> String {
+        return String(
+            format: LocaleStrings.localized("orders.row.size", in: locale.catalogLanguage),
+            order.quantity.formatted(
+                .number.precision(.fractionLength(0...8)).locale(locale.westernDigitsLocale)
+            )
+        )
+    }
+
+    static func priceText(for order: UnplacedOrder, locale: AppLocale) -> String? {
+        return order.price.map { price in
+            String(
+                format: LocaleStrings.localized("orders.row.price", in: locale.catalogLanguage),
+                price.formattedDecimal(in: locale, fractionDigits: 4)
+            )
+        }
+    }
+
+    static func createdText(
+        for order: UnplacedOrder,
+        locale: AppLocale,
+        timeZone: TimeZone = .current
+    ) -> String {
+        var style = Date.FormatStyle(date: .abbreviated, time: .shortened)
+        style.locale = locale.westernDigitsLocale
+        style.timeZone = timeZone
+        return order.createdAt.formatted(style)
     }
 }
 

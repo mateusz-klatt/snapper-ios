@@ -6,6 +6,12 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The Recent tab in Orders shows the orders of the last 24 hours that were not
+  placed, because Snapper didn't send them or the venue refused them, each with
+  its reason.
+
 ### Fixed
 
 - Right after sign-in the app no longer refreshes the session twice when the
