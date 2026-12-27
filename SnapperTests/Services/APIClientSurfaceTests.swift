@@ -567,15 +567,19 @@ final class APIClientSurfaceTests: XCTestCase {
             )
         }
 
-        let orders = try await apiClient.fetchUnplacedOrders()
+        let orders = try await apiClient.fetchUnplacedOrders(walletPublicId: "wallet-1")
 
         let snapshot = try XCTUnwrap(requests.snapshots.last)
         XCTAssertEqual(snapshot.method, "GET")
         XCTAssertEqual(snapshot.path, "/api/orders/not-placed")
+        XCTAssertEqual(snapshot.query, "wallet_public_id=wallet-1")
         let order = try XCTUnwrap(orders.first)
         XCTAssertEqual(order.commandPublicId, "command-1")
         XCTAssertEqual(order.reason, "Insufficient funds")
         XCTAssertNil(order.price)
+
+        _ = try await apiClient.fetchUnplacedOrders(walletPublicId: nil)
+        XCTAssertNil(try XCTUnwrap(requests.snapshots.last).query)
     }
 
     func testFetchAccountsDecodesNonEmptyPayloadAndOptionalObservationClocks() async throws {

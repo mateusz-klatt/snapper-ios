@@ -53,6 +53,9 @@ final class OrdersViewModel {
 
     @ObservationIgnored private var observationTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var liveReloadTask: Task<Void, Never>?
+    /// Number of the newest ``load()``. Only that one may publish the orders
+    /// that were not placed, because each load asks for one wallet.
+    @ObservationIgnored private var latestLoad = 0
 
     /// Observation-window debounce. 250ms picked to coalesce a
     /// single market-sweep burst (typical Kraken 5-fill cascade
@@ -250,13 +253,17 @@ final class OrdersViewModel {
     /// The orders that were not placed are an extra: a server that doesn't
     /// know the endpoint, or a failed read, only leaves that section as it
     /// was and never raises the load error. It is awaited last, so a slow
-    /// answer doesn't hold back the orders and executions.
+    /// answer doesn't hold back the orders and executions. An answer for a
+    /// wallet the user has left, or to an older load, is dropped.
     func load() async {
         inFlightReloads += 1
         defer { inFlightReloads -= 1 }
         async let ordersResult = api.fetchOrders()
         async let executionsResult = api.fetchExecutions()
-        async let unplacedResult = api.fetchUnplacedOrders()
+        latestLoad += 1
+        let loadNumber = latestLoad
+        let wallet = walletFilter
+        async let unplacedResult = api.fetchUnplacedOrders(walletPublicId: wallet)
 
         var loadedOrders: [OrderStatus]?
         var loadedExecutions: [ExecutionRecord]?
@@ -278,7 +285,9 @@ final class OrdersViewModel {
         }
         errorMessage = encounteredError
         do {
-            unplacedOrders = try await unplacedResult
+            let loadedUnplaced = try await unplacedResult
+            guard loadNumber == latestLoad, wallet == walletFilter else { return }
+            unplacedOrders = loadedUnplaced
         } catch {
             logger.notice("Orders that were not placed can't be read: \(error.localizedDescription, privacy: .public)")
         }

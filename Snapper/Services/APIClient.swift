@@ -355,10 +355,16 @@ final class APIClient: Sendable, APIClientProtocol {
     }
 
     /// Orders of the last 24 hours that Snapper didn't send or the venue
-    /// refused. They have no row in ``fetchOrders()``.
-    func fetchUnplacedOrders() async throws -> [UnplacedOrder] {
+    /// refused. They have no row in ``fetchOrders()``. The server returns only
+    /// the newest ones, so the wallet has to be part of the request: another
+    /// wallet's orders could otherwise push out the ones the user looks for.
+    func fetchUnplacedOrders(walletPublicId: String?) async throws -> [UnplacedOrder] {
+        var queryItems: [QueryParameter] = []
+        if let walletPublicId {
+            queryItems.append(QueryParameter(name: "wallet_public_id", value: walletPublicId))
+        }
         let envelope: UnplacedOrderListResponse = try await request(
-            endpoint: "\(AppConfig.Endpoints.orders)/not-placed"
+            endpoint: "\(AppConfig.Endpoints.orders)/not-placed\(Self.querySuffix(queryItems))"
         )
         return envelope.payload
     }

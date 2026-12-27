@@ -165,6 +165,9 @@ struct OrdersView: View {
         .onChange(of: submitter.statusCheckRequests) { _, _ in
             Task { await viewModel?.load() }
         }
+        .onChange(of: submitter.statusCheckWallet) { _, _ in
+            Task { await viewModel?.load() }
+        }
         .sheet(item: Self.newOrderPresentationBinding(for: viewModel)) { presentation in
             if let viewModel {
                 NewOrderSheet(

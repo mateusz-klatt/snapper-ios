@@ -280,7 +280,7 @@ final class OrdersViewModelTests: XCTestCase {
             .fixture(id: "other", wallet: "w-B", createdAt: Self.baseTimestamp),
             .fixture(id: "new", wallet: "w-A", createdAt: Self.baseTimestamp.addingTimeInterval(60)),
         ]
-        mockAPI.fetchUnplacedOrdersHandler = { unplaced }
+        mockAPI.fetchUnplacedOrdersHandler = { _ in unplaced }
         await viewModel.load()
         XCTAssertEqual(viewModel.filteredUnplaced.map(\.commandPublicId), ["new", "old"])
         XCTAssertFalse(viewModel.isSegmentEmpty(.recent))
@@ -297,7 +297,7 @@ final class OrdersViewModelTests: XCTestCase {
         let order = makeOrder(publicId: "ord-1")
         mockAPI.fetchOrdersHandler = { [order] }
         mockAPI.fetchExecutionsHandler = { [] }
-        mockAPI.fetchUnplacedOrdersHandler = { throw APIError.httpError(404) }
+        mockAPI.fetchUnplacedOrdersHandler = { _ in throw APIError.httpError(404) }
         await viewModel.load()
         XCTAssertEqual(viewModel.orders.count, 1)
         XCTAssertEqual(viewModel.unplacedOrders.map(\.commandPublicId), ["known"])
@@ -314,7 +314,7 @@ final class OrdersViewModelTests: XCTestCase {
         let late = UnplacedOrder.fixture(id: "late")
         mockAPI.fetchOrdersHandler = { [order] }
         mockAPI.fetchExecutionsHandler = { [] }
-        mockAPI.fetchUnplacedOrdersHandler = {
+        mockAPI.fetchUnplacedOrdersHandler = { _ in
             await gate.markStartedAndWait()
             return [late]
         }
@@ -327,6 +327,55 @@ final class OrdersViewModelTests: XCTestCase {
         await gate.release()
         await load.value
         XCTAssertEqual(viewModel.unplacedOrders.count, 1)
+    }
+
+    /// Given a load for wallet A still waits, when the user switches to wallet
+    /// B and that load finishes first, then the late answer for A is dropped.
+    /// Each request names its own wallet.
+    func testUnplacedOrdersOfAnotherWalletAreDropped() async {
+        let viewModel = makeViewModel()
+        let gate = OrdersSubmissionGate()
+        let late = UnplacedOrder.fixture(id: "late", wallet: "w-A")
+        let current = UnplacedOrder.fixture(id: "current", wallet: "w-B")
+        mockAPI.fetchOrdersHandler = { [] }
+        mockAPI.fetchExecutionsHandler = { [] }
+        mockAPI.fetchUnplacedOrdersHandler = { wallet in
+            guard wallet == "w-A" else { return wallet == "w-B" ? [current] : [] }
+            await gate.markStartedAndWait()
+            return [late]
+        }
+        appState.selectedWalletPublicId = "w-A"
+        let first = Task { await viewModel.load() }
+        await gate.awaitStarted()
+        appState.selectedWalletPublicId = "w-B"
+        await viewModel.load()
+        await gate.release()
+        await first.value
+        XCTAssertEqual(viewModel.unplacedOrders.map(\.commandPublicId), ["current"])
+        XCTAssertFalse(viewModel.isLoading)
+    }
+
+    /// Given two loads of one wallet, when the older one answers last, then
+    /// the newer answer stays.
+    func testOlderUnplacedOrdersAnswerDoesNotReplaceANewerOne() async {
+        let viewModel = makeViewModel()
+        let gate = OrdersSubmissionGate()
+        let calls = OrdersLiveReloadCallCounter()
+        let old = UnplacedOrder.fixture(id: "old")
+        let new = UnplacedOrder.fixture(id: "new")
+        mockAPI.fetchOrdersHandler = { [] }
+        mockAPI.fetchExecutionsHandler = { [] }
+        mockAPI.fetchUnplacedOrdersHandler = { _ in
+            guard await calls.next() == 1 else { return [new] }
+            await gate.markStartedAndWait()
+            return [old]
+        }
+        let first = Task { await viewModel.load() }
+        await gate.awaitStarted()
+        await viewModel.load()
+        await gate.release()
+        await first.value
+        XCTAssertEqual(viewModel.unplacedOrders.map(\.commandPublicId), ["new"])
     }
 
     func testLoadBothFailuresStampsErrorMessage() async {
