@@ -56,6 +56,7 @@ struct Permission: RawRepresentable, Hashable, Codable, CaseIterable, Sendable {
     static let managePairedExecution = Permission(rawValue: "manage:paired_execution")
     static let stopLiveTrading = Permission(rawValue: "stop:live_trading")
     static let resetLiveHalt = Permission(rawValue: "reset:live_halt")
+    static let operateFuturesKeeperLive = Permission(rawValue: "operate:futures_keeper_live")
 
     static let allCases: [Permission] = [
         .readMarketData,
@@ -104,6 +105,7 @@ struct Permission: RawRepresentable, Hashable, Codable, CaseIterable, Sendable {
         .managePairedExecution,
         .stopLiveTrading,
         .resetLiveHalt,
+        .operateFuturesKeeperLive,
     ]
 
     init(from decoder: Decoder) throws {
@@ -129,7 +131,7 @@ let rolePermissions: [UserRole: [Permission]] = [
     .viewer: [.initializePnlAnchors, .manageNotificationDevices, .manageSelfAccount, .readAccountState, .readAiIntegration, .readAiReviews, .readBacktests, .readMarketData, .readMarketViews, .readNotifications, .readOrders, .readPositions, .readProcesses, .readScopeGrants, .readSignals, .readStrategies, .readSystemStatus],
     .auditor: [.readAccountState, .readAiIntegration, .readAiReviews, .readAllScopes, .readBacktests, .readDeskMemberships, .readMarketData, .readMarketViews, .readNotifications, .readOrders, .readPositionCycles, .readPositions, .readProcesses, .readScopeGrants, .readSignals, .readStrategies, .readSystemSettings, .readSystemStatus, .readUsers, .readWalletCredentials],
     .operatorRole: [.cancelOrders, .configureStrategies, .createBacktestComparisons, .createOrders, .initializePnlAnchors, .manageAiIntegration, .manageBacktests, .manageDeskMemberships, .manageNotificationDevices, .managePairedExecution, .managePositions, .manageProcesses, .manageRuntimeDiagnostics, .manageSelfAccount, .readAccountState, .readAiIntegration, .readAiReviews, .readBacktests, .readMarketData, .readMarketViews, .readNotifications, .readOrders, .readPositions, .readProcesses, .readScopeGrants, .readSignals, .readStrategies, .readSystemStatus, .startStrategies, .stopStrategies],
-    .admin: [.cancelOrders, .configureStrategies, .configureSystem, .createBacktestComparisons, .createOrders, .impersonateOperator, .initializePnlAnchors, .manageAiIntegration, .manageBacktests, .manageDeskMemberships, .manageNotificationDevices, .managePairedExecution, .managePositions, .manageProcesses, .manageRuntimeDiagnostics, .manageScopeGrants, .manageSelfAccount, .manageUsers, .manageWalletCredentials, .proposeOrders, .readAccountState, .readAiIntegration, .readAiReviews, .readAllScopes, .readBacktests, .readDeskMemberships, .readMarketData, .readMarketViews, .readNotifications, .readOrders, .readPositionCycles, .readPositions, .readProcesses, .readScopeGrants, .readSignals, .readStrategies, .readSystemSettings, .readSystemStatus, .readUsers, .readWalletCredentials, .resetLiveHalt, .startStrategies, .stopLiveTrading, .stopStrategies, .submitAiReviewDecision, .submitMarketView],
+    .admin: [.cancelOrders, .configureStrategies, .configureSystem, .createBacktestComparisons, .createOrders, .impersonateOperator, .initializePnlAnchors, .manageAiIntegration, .manageBacktests, .manageDeskMemberships, .manageNotificationDevices, .managePairedExecution, .managePositions, .manageProcesses, .manageRuntimeDiagnostics, .manageScopeGrants, .manageSelfAccount, .manageUsers, .manageWalletCredentials, .operateFuturesKeeperLive, .proposeOrders, .readAccountState, .readAiIntegration, .readAiReviews, .readAllScopes, .readBacktests, .readDeskMemberships, .readMarketData, .readMarketViews, .readNotifications, .readOrders, .readPositionCycles, .readPositions, .readProcesses, .readScopeGrants, .readSignals, .readStrategies, .readSystemSettings, .readSystemStatus, .readUsers, .readWalletCredentials, .resetLiveHalt, .startStrategies, .stopLiveTrading, .stopStrategies, .submitAiReviewDecision, .submitMarketView],
 ]
 
 let resourceRequirements: [String: ResourceRequirement] = [
