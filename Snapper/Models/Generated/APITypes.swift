@@ -6977,6 +6977,50 @@ struct StrategyStatusPayload: Codable, Sendable {
     }
 }
 
+struct StrategyVisibilityRead: Codable, Sendable {
+    let type: String?
+    let sequenceId: Int
+    let publicId: String
+    let timestamp: Date
+    let sessionId: String
+    let topic: String?
+    let showBuiltin: Bool
+    let hiddenStrategyNames: [String]?
+    let hiddenTemplateNames: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case sequenceId = "sequence_id"
+        case publicId = "public_id"
+        case timestamp
+        case sessionId = "session_id"
+        case topic
+        case showBuiltin = "show_builtin"
+        case hiddenStrategyNames = "hidden_strategy_names"
+        case hiddenTemplateNames = "hidden_template_names"
+    }
+}
+
+struct StrategyVisibilityResponse: Codable, Sendable {
+    let type: String?
+    let sequenceId: Int
+    let publicId: String
+    let timestamp: Date
+    let sessionId: String
+    let topic: String?
+    let payload: StrategyVisibilityRead
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case sequenceId = "sequence_id"
+        case publicId = "public_id"
+        case timestamp
+        case sessionId = "session_id"
+        case topic
+        case payload
+    }
+}
+
 struct SubscriptionsStats: Codable, Sendable {
     let perTopic: [String: Int]
     let perClient: [String: [String]]
@@ -9337,6 +9381,34 @@ struct RevokeScopeGrantCommand: Codable, Sendable {
 
 struct RevokeScopeGrantBody: Codable, Sendable {
     let reason: String?
+}
+
+struct UpdateStrategyVisibilityCommand: Codable, Sendable {
+    let type: String?
+    let sequenceId: Int
+    let publicId: String
+    let timestamp: Date
+    let sessionId: String
+    let topic: String?
+    let payload: StrategyVisibilityBody
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case sequenceId = "sequence_id"
+        case publicId = "public_id"
+        case timestamp
+        case sessionId = "session_id"
+        case topic
+        case payload
+    }
+}
+
+struct StrategyVisibilityBody: Codable, Sendable {
+    let showBuiltin: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case showBuiltin = "show_builtin"
+    }
 }
 
 struct TrailingStopCreateCommand: Codable, Sendable {
