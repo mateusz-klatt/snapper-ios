@@ -225,7 +225,7 @@ struct AccountCard: View {
                                 Text(verbatim: Self.sideLabel(entry.side, appState: appState))
                                 number(entry.size)
                                 number(entry.entryPrice)
-                                number(entry.markPrice)
+                                markPriceValue(entry.markPrice)
                                 pnl(entry.unrealizedPnl)
                                 pnl(entry.unrealizedFunding)
                             }
@@ -264,6 +264,13 @@ struct AccountCard: View {
         return LocaleStrings.localized("accounts.noValue", in: appState.locale.catalogLanguage)
     }
 
+    private var markUnavailableLabel: String {
+        return LocaleStrings.localized(
+            "positions.timeline.incompleteness.reasons.mark_unavailable",
+            in: appState.locale.catalogLanguage
+        )
+    }
+
     private func sectionTitle(_ key: String) -> some View {
         Text(LocalizedStringKey(key))
             .font(.caption.weight(.semibold))
@@ -281,6 +288,17 @@ struct AccountCard: View {
         Text(verbatim: Self.formatNumber(value, locale: appState.locale))
     }
 
+    @ViewBuilder
+    private func markPriceValue(_ value: Double?) -> some View {
+        if let value {
+            number(value)
+        } else {
+            Text(verbatim: markUnavailableLabel)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
     /// A balance amount: the venue's exact decimal when supplied, else
     /// the rounded number. A malformed exact value renders as no value.
     private func amount(exact: String?, numeric: Double?) -> some View {
@@ -291,9 +309,15 @@ struct AccountCard: View {
         ) ?? noValue)
     }
 
-    private func pnl(_ value: Double) -> some View {
-        Text(verbatim: Self.formatPnL(value, locale: appState.locale))
-            .foregroundStyle(Self.pnlColor(value, appState: appState))
+    @ViewBuilder
+    private func pnl(_ value: Double?) -> some View {
+        if let value {
+            Text(verbatim: Self.formatPnL(value, locale: appState.locale))
+                .foregroundStyle(Self.pnlColor(value, appState: appState))
+        } else {
+            Text(verbatim: noValue)
+                .foregroundStyle(.secondary)
+        }
     }
 
     private func emptyRow(_ key: String) -> some View {

@@ -600,9 +600,16 @@ final class APIClientSurfaceTests: XCTestCase {
         XCTAssertEqual(account.balances?.first?.total, 1250.5)
         XCTAssertEqual(account.balances?.first?.free, 1000.25)
         XCTAssertNil(account.balances?.first?.used)
+        XCTAssertEqual(account.openPositions?.count, 2)
         XCTAssertEqual(account.openPositions?.first?.symbol, "BTCUSD")
         XCTAssertEqual(account.openPositions?.first?.entryPrice, 60000)
+        XCTAssertEqual(account.openPositions?.first?.markPrice, 61000)
+        XCTAssertEqual(account.openPositions?.first?.markSource, "venue")
         XCTAssertEqual(account.openPositions?.first?.unrealizedFunding, -1.25)
+        XCTAssertEqual(account.openPositions?.last?.symbol, "ETHUSD")
+        XCTAssertNil(account.openPositions?.last?.markPrice)
+        XCTAssertNil(account.openPositions?.last?.markSource)
+        XCTAssertNil(account.openPositions?.last?.unrealizedFunding)
         XCTAssertEqual(
             account.balanceObservedAt,
             Date(timeIntervalSince1970: 1_767_225_601)
@@ -1025,16 +1032,30 @@ final class APIClientSurfaceTests: XCTestCase {
                 "free": 1000.25,
                 "used": NSNull(),
             ]],
-            "open_positions": [[
-                "symbol": "BTCUSD",
-                "side": "long",
-                "size": 0.5,
-                "entry_price": 60000,
-                "mark_price": 61000,
-                "unrealized_pnl": 500,
-                "unrealized_funding": -1.25,
-                "timestamp": "2026-01-01T00:00:01Z",
-            ]],
+            "open_positions": [
+                [
+                    "symbol": "BTCUSD",
+                    "side": "long",
+                    "size": 0.5,
+                    "entry_price": 60000,
+                    "mark_price": 61000,
+                    "mark_source": "venue",
+                    "unrealized_pnl": 500,
+                    "unrealized_funding": -1.25,
+                    "timestamp": "2026-01-01T00:00:01Z",
+                ],
+                [
+                    "symbol": "ETHUSD",
+                    "side": "sell",
+                    "size": 0.001,
+                    "entry_price": 1536.1,
+                    "mark_price": NSNull(),
+                    "mark_source": NSNull(),
+                    "unrealized_pnl": -0.0012,
+                    "unrealized_funding": NSNull(),
+                    "timestamp": "2026-01-01T00:00:01Z",
+                ],
+            ],
             "balance_observed_at": "2026-01-01T00:00:01Z",
             "position_observed_at": NSNull(),
             "authoritative_until": "2026-01-01T00:00:17Z",

@@ -570,9 +570,10 @@ struct AccountPositionEntry: Codable, Sendable {
     let side: String
     let size: Double
     let entryPrice: Double
-    let markPrice: Double
+    let markPrice: Double?
+    let markSource: String?
     let unrealizedPnl: Double
-    let unrealizedFunding: Double
+    let unrealizedFunding: Double?
     let timestamp: Date
 
     enum CodingKeys: String, CodingKey {
@@ -581,6 +582,7 @@ struct AccountPositionEntry: Codable, Sendable {
         case size
         case entryPrice = "entry_price"
         case markPrice = "mark_price"
+        case markSource = "mark_source"
         case unrealizedPnl = "unrealized_pnl"
         case unrealizedFunding = "unrealized_funding"
         case timestamp
