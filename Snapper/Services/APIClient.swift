@@ -375,7 +375,8 @@ final class APIClient: Sendable, APIClientProtocol {
     }
 
     func fetchAccounts() async throws -> [PortfolioAccountState] {
-        let envelope: PortfolioAccountStateListResponse = try await request(endpoint: AppConfig.Endpoints.accounts)
+        let path = "\(AppConfig.Endpoints.accounts)\(Self.querySuffix([QueryParameter(name: "include_optional_position_marks", value: "true")]))"
+        let envelope: PortfolioAccountStateListResponse = try await requestWithFractionalSecondsDates(endpoint: path)
         return envelope.payload
     }
 
