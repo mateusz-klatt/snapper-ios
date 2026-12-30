@@ -166,6 +166,43 @@ struct UserRole: RawRepresentable, Hashable, Codable, CaseIterable, Sendable {
     }
 }
 
+enum AiAgentUsageAgentStatusRole: String, Codable, Sendable {
+    case review
+    case research
+}
+
+enum AiAgentUsageAgentStatusStatus: String, Codable, Sendable {
+    case known
+    case unknown
+}
+
+enum AiAgentUsageAnswerResponseStatus: String, Codable, Sendable {
+    case known
+    case unknown
+}
+
+enum AiAgentUsageOverviewStatus: String, Codable, Sendable {
+    case known
+    case unknown
+}
+
+enum AiAgentUsagePoolStatusHint: String, Codable, Sendable {
+    case roomForStrongerModel = "room_for_stronger_model"
+    case fits
+    case chooseLighterModel = "choose_lighter_model"
+    case unknown
+}
+
+enum AiAgentUsageReadingRole: String, Codable, Sendable {
+    case review
+    case research
+}
+
+enum AiAgentUsageWindowStatusStatus: String, Codable, Sendable {
+    case known
+    case unknown
+}
+
 enum AndroidPushConfigInfoAvailability: String, Codable, Sendable {
     case configured
     case unavailable
@@ -636,6 +673,141 @@ struct AdminAiReviewItem: Codable, Sendable {
 struct AdminAiReviewListResponse: Codable, Sendable {
     let items: [AdminAiReviewItem]
     let count: Int
+}
+
+struct AiAgentUsageAgentStatus: Codable, Sendable {
+    let role: String
+    let agentPublicId: String
+    let status: String
+    let model: String?
+    let effort: String?
+    let observedAt: Date?
+    let waitingSignals: Int?
+    let lastAnsweredAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case role
+        case agentPublicId = "agent_public_id"
+        case status
+        case model
+        case effort
+        case observedAt = "observed_at"
+        case waitingSignals = "waiting_signals"
+        case lastAnsweredAt = "last_answered_at"
+    }
+}
+
+struct AiAgentUsageAnswerResponse: Codable, Sendable {
+    let status: String
+    let reading: AiAgentUsageReading?
+}
+
+struct AiAgentUsageOverview: Codable, Sendable {
+    let generatedAt: Date
+    let status: String
+    let pools: [AiAgentUsagePoolStatus]
+
+    enum CodingKeys: String, CodingKey {
+        case generatedAt = "generated_at"
+        case status
+        case pools
+    }
+}
+
+struct AiAgentUsagePoolStatus: Codable, Sendable {
+    let provider: String
+    let limitId: String
+    let poolId: String?
+    let agents: [AiAgentUsageAgentStatus]
+    let windows: [AiAgentUsageWindowStatus]
+    let hint: String
+    let costPercentPerAnswer: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case provider
+        case limitId = "limit_id"
+        case poolId = "pool_id"
+        case agents
+        case windows
+        case hint
+        case costPercentPerAnswer = "cost_percent_per_answer"
+    }
+}
+
+struct AiAgentUsageReading: Codable, Sendable {
+    let reportPublicId: String
+    let observedAt: Date
+    let provider: String
+    let limitId: String
+    let poolId: String?
+    let model: String?
+    let effort: String?
+    let durationSeconds: Double?
+    let waitingSignals: Int?
+    let answerPublicId: String?
+    let windows: [AiAgentUsageWindowReading]?
+    let role: String
+    let agentPublicId: String
+    let answeredAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case reportPublicId = "report_public_id"
+        case observedAt = "observed_at"
+        case provider
+        case limitId = "limit_id"
+        case poolId = "pool_id"
+        case model
+        case effort
+        case durationSeconds = "duration_seconds"
+        case waitingSignals = "waiting_signals"
+        case answerPublicId = "answer_public_id"
+        case windows
+        case role
+        case agentPublicId = "agent_public_id"
+        case answeredAt = "answered_at"
+    }
+}
+
+struct AiAgentUsageReportReceipt: Codable, Sendable {
+    let reportPublicId: String
+    let recorded: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case reportPublicId = "report_public_id"
+        case recorded
+    }
+}
+
+struct AiAgentUsageWindowReading: Codable, Sendable {
+    let durationMinutes: Int
+    let usedPercent: Double
+    let resetsAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case durationMinutes = "duration_minutes"
+        case usedPercent = "used_percent"
+        case resetsAt = "resets_at"
+    }
+}
+
+struct AiAgentUsageWindowStatus: Codable, Sendable {
+    let durationMinutes: Int
+    let status: String
+    let usedPercent: Double?
+    let freePercent: Double?
+    let resetsAt: Date?
+    let observedAt: Date?
+    let forecastUsedPercent: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case durationMinutes = "duration_minutes"
+        case status
+        case usedPercent = "used_percent"
+        case freePercent = "free_percent"
+        case resetsAt = "resets_at"
+        case observedAt = "observed_at"
+        case forecastUsedPercent = "forecast_used_percent"
+    }
 }
 
 struct AiResearchRoundItem: Codable, Sendable {
@@ -8404,6 +8576,34 @@ struct RemoveSettingRequest: Codable, Sendable {
 }
 
 struct RemoveSettingBody: Codable, Sendable {
+}
+
+struct AiAgentUsageReport: Codable, Sendable {
+    let reportPublicId: String
+    let observedAt: Date
+    let provider: String
+    let limitId: String
+    let poolId: String?
+    let model: String?
+    let effort: String?
+    let durationSeconds: Double?
+    let waitingSignals: Int?
+    let answerPublicId: String?
+    let windows: [AiAgentUsageWindowReading]?
+
+    enum CodingKeys: String, CodingKey {
+        case reportPublicId = "report_public_id"
+        case observedAt = "observed_at"
+        case provider
+        case limitId = "limit_id"
+        case poolId = "pool_id"
+        case model
+        case effort
+        case durationSeconds = "duration_seconds"
+        case waitingSignals = "waiting_signals"
+        case answerPublicId = "answer_public_id"
+        case windows
+    }
 }
 
 struct DelegateCreateRequest: Codable, Sendable {
