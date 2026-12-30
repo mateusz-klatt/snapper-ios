@@ -225,11 +225,7 @@ struct AccountCard: View {
                                 Text(verbatim: Self.sideLabel(entry.side, appState: appState))
                                 number(entry.size)
                                 number(entry.entryPrice)
-                                markPriceValue(
-                                    entry.markPrice,
-                                    source: entry.markSource,
-                                    asOf: entry.markAsOf
-                                )
+                                markPriceValue(entry)
                                 pnl(entry.unrealizedPnl)
                                 pnl(entry.unrealizedFunding)
                             }
@@ -268,13 +264,6 @@ struct AccountCard: View {
         return LocaleStrings.localized("accounts.noValue", in: appState.locale.catalogLanguage)
     }
 
-    private var markUnavailableLabel: String {
-        return LocaleStrings.localized(
-            "positions.timeline.incompleteness.reasons.mark_unavailable",
-            in: appState.locale.catalogLanguage
-        )
-    }
-
     private func sectionTitle(_ key: String) -> some View {
         Text(LocalizedStringKey(key))
             .font(.caption.weight(.semibold))
@@ -293,30 +282,37 @@ struct AccountCard: View {
     }
 
     @ViewBuilder
-    private func markPriceValue(_ value: Double?, source: String?, asOf: Date?) -> some View {
-        if let value {
+    private func markPriceValue(_ entry: AccountPositionEntry) -> some View {
+        let text = Self.markPriceText(entry, locale: appState.locale)
+        if entry.markPrice != nil {
             HStack(spacing: 4) {
-                number(value)
-                if source == "futures_ticker" {
-                    Text(verbatim: tickerMarkBadge(asOf: asOf))
+                Text(verbatim: text.price)
+                if let badge = text.badge {
+                    Text(verbatim: badge)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
             }
         } else {
-            Text(verbatim: markUnavailableLabel)
+            Text(verbatim: text.price)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
     }
 
-    private func tickerMarkBadge(asOf: Date?) -> String {
-        let sourceLabel = LocaleStrings.localized(
-            "market.data.navTitle",
-            in: appState.locale.catalogLanguage
-        )
-        guard let asOf else { return sourceLabel }
-        return "\(sourceLabel) · \(Self.formatTimestamp(asOf, locale: appState.locale))"
+    static func markPriceText(_ entry: AccountPositionEntry, locale: AppLocale) -> (price: String, badge: String?) {
+        guard let value = entry.markPrice else {
+            let unavailable = LocaleStrings.localized(
+                "positions.timeline.incompleteness.reasons.mark_unavailable",
+                in: locale.catalogLanguage
+            )
+            return (unavailable, nil)
+        }
+        let price = formatNumber(value, locale: locale)
+        guard entry.markSource == "futures_ticker" else { return (price, nil) }
+        let source = LocaleStrings.localized("market.data.navTitle", in: locale.catalogLanguage)
+        guard let asOf = entry.markAsOf else { return (price, source) }
+        return (price, "\(source) · \(formatTimestamp(asOf, locale: locale))")
     }
 
     /// A balance amount: the venue's exact decimal when supplied, else
@@ -331,12 +327,11 @@ struct AccountCard: View {
 
     @ViewBuilder
     private func pnl(_ value: Double?) -> some View {
+        let text = Text(verbatim: Self.formatPnL(value, locale: appState.locale))
         if let value {
-            Text(verbatim: Self.formatPnL(value, locale: appState.locale))
-                .foregroundStyle(Self.pnlColor(value, appState: appState))
+            text.foregroundStyle(Self.pnlColor(value, appState: appState))
         } else {
-            Text(verbatim: noValue)
-                .foregroundStyle(.secondary)
+            text.foregroundStyle(.secondary)
         }
     }
 
@@ -359,7 +354,10 @@ struct AccountCard: View {
         return AccountProvenance.formatNumber(value, locale: locale)
     }
 
-    static func formatPnL(_ value: Double, locale: AppLocale) -> String {
+    static func formatPnL(_ value: Double?, locale: AppLocale) -> String {
+        guard let value else {
+            return LocaleStrings.localized("accounts.noValue", in: locale.catalogLanguage)
+        }
         let formatted = formatNumber(value, locale: locale)
         return value > 0 ? "+\(formatted)" : formatted
     }
