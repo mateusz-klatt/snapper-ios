@@ -201,6 +201,8 @@ final class APIClientSurfaceTests: XCTestCase {
             "/api/auth/me",
             "/api/auth/desks/desk%2Fprimary/members/viewer%2Bdesk%40example.com"
         ])
+        let accountsRequest = try XCTUnwrap(snapshots.first { $0.path == "/api/portfolio/accounts" })
+        XCTAssertEqual(accountsRequest.query, "include_optional_position_marks=true")
         let pnlSeriesQuery = try XCTUnwrap(snapshots[33].query)
         let pnlSeriesItems = URLComponents(string: "/?\(pnlSeriesQuery)")?.queryItems ?? []
         let pnlDateFormatter = ISO8601DateFormatter()
@@ -600,9 +602,24 @@ final class APIClientSurfaceTests: XCTestCase {
         XCTAssertEqual(account.balances?.first?.total, 1250.5)
         XCTAssertEqual(account.balances?.first?.free, 1000.25)
         XCTAssertNil(account.balances?.first?.used)
+        XCTAssertEqual(account.openPositions?.count, 3)
         XCTAssertEqual(account.openPositions?.first?.symbol, "BTCUSD")
         XCTAssertEqual(account.openPositions?.first?.entryPrice, 60000)
+        XCTAssertEqual(account.openPositions?.first?.markPrice, 61000)
+        XCTAssertEqual(account.openPositions?.first?.markSource, "venue")
         XCTAssertEqual(account.openPositions?.first?.unrealizedFunding, -1.25)
+        XCTAssertEqual(account.openPositions?[1].symbol, "SOLUSD")
+        XCTAssertEqual(account.openPositions?[1].markPrice, 150.25)
+        XCTAssertEqual(account.openPositions?[1].markSource, "futures_ticker")
+        XCTAssertEqual(
+            account.openPositions?[1].markAsOf,
+            Date(timeIntervalSince1970: 1_767_225_600.25)
+        )
+        XCTAssertEqual(account.openPositions?.last?.symbol, "ETHUSD")
+        XCTAssertNil(account.openPositions?.last?.markPrice)
+        XCTAssertNil(account.openPositions?.last?.markSource)
+        XCTAssertNil(account.openPositions?.last?.markAsOf)
+        XCTAssertNil(account.openPositions?.last?.unrealizedFunding)
         XCTAssertEqual(
             account.balanceObservedAt,
             Date(timeIntervalSince1970: 1_767_225_601)
@@ -1025,16 +1042,44 @@ final class APIClientSurfaceTests: XCTestCase {
                 "free": 1000.25,
                 "used": NSNull(),
             ]],
-            "open_positions": [[
-                "symbol": "BTCUSD",
-                "side": "long",
-                "size": 0.5,
-                "entry_price": 60000,
-                "mark_price": 61000,
-                "unrealized_pnl": 500,
-                "unrealized_funding": -1.25,
-                "timestamp": "2026-01-01T00:00:01Z",
-            ]],
+            "open_positions": [
+                [
+                    "symbol": "BTCUSD",
+                    "side": "long",
+                    "size": 0.5,
+                    "entry_price": 60000,
+                    "mark_price": 61000,
+                    "mark_source": "venue",
+                    "mark_as_of": "2026-01-01T00:00:01Z",
+                    "unrealized_pnl": 500,
+                    "unrealized_funding": -1.25,
+                    "timestamp": "2026-01-01T00:00:01Z",
+                ],
+                [
+                    "symbol": "SOLUSD",
+                    "side": "long",
+                    "size": 1.0,
+                    "entry_price": 148.0,
+                    "mark_price": 150.25,
+                    "mark_source": "futures_ticker",
+                    "mark_as_of": "2026-01-01T00:00:00.250000Z",
+                    "unrealized_pnl": 2.25,
+                    "unrealized_funding": 0.0,
+                    "timestamp": "2026-01-01T00:00:01Z",
+                ],
+                [
+                    "symbol": "ETHUSD",
+                    "side": "sell",
+                    "size": 0.001,
+                    "entry_price": 1536.1,
+                    "mark_price": NSNull(),
+                    "mark_source": NSNull(),
+                    "mark_as_of": NSNull(),
+                    "unrealized_pnl": -0.0012,
+                    "unrealized_funding": NSNull(),
+                    "timestamp": "2026-01-01T00:00:01Z",
+                ],
+            ],
             "balance_observed_at": "2026-01-01T00:00:01Z",
             "position_observed_at": NSNull(),
             "authoritative_until": "2026-01-01T00:00:17Z",

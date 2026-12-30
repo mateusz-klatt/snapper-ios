@@ -181,6 +181,11 @@ enum AiAgentUsageAnswerResponseStatus: String, Codable, Sendable {
     case unknown
 }
 
+enum AiAgentUsageOverviewStatus: String, Codable, Sendable {
+    case known
+    case unknown
+}
+
 enum AiAgentUsagePoolStatusHint: String, Codable, Sendable {
     case roomForStrongerModel = "room_for_stronger_model"
     case fits
@@ -602,9 +607,11 @@ struct AccountPositionEntry: Codable, Sendable {
     let side: String
     let size: Double
     let entryPrice: Double
-    let markPrice: Double
+    let markPrice: Double?
+    let markSource: String?
+    let markAsOf: Date?
     let unrealizedPnl: Double
-    let unrealizedFunding: Double
+    let unrealizedFunding: Double?
     let timestamp: Date
 
     enum CodingKeys: String, CodingKey {
@@ -613,6 +620,8 @@ struct AccountPositionEntry: Codable, Sendable {
         case size
         case entryPrice = "entry_price"
         case markPrice = "mark_price"
+        case markSource = "mark_source"
+        case markAsOf = "mark_as_of"
         case unrealizedPnl = "unrealized_pnl"
         case unrealizedFunding = "unrealized_funding"
         case timestamp
@@ -695,10 +704,12 @@ struct AiAgentUsageAnswerResponse: Codable, Sendable {
 
 struct AiAgentUsageOverview: Codable, Sendable {
     let generatedAt: Date
+    let status: String
     let pools: [AiAgentUsagePoolStatus]
 
     enum CodingKeys: String, CodingKey {
         case generatedAt = "generated_at"
+        case status
         case pools
     }
 }
@@ -7142,6 +7153,50 @@ struct StrategyStatusPayload: Codable, Sendable {
     }
 }
 
+struct StrategyVisibilityRead: Codable, Sendable {
+    let type: String?
+    let sequenceId: Int
+    let publicId: String
+    let timestamp: Date
+    let sessionId: String
+    let topic: String?
+    let showBuiltin: Bool
+    let hiddenStrategyNames: [String]?
+    let hiddenTemplateNames: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case sequenceId = "sequence_id"
+        case publicId = "public_id"
+        case timestamp
+        case sessionId = "session_id"
+        case topic
+        case showBuiltin = "show_builtin"
+        case hiddenStrategyNames = "hidden_strategy_names"
+        case hiddenTemplateNames = "hidden_template_names"
+    }
+}
+
+struct StrategyVisibilityResponse: Codable, Sendable {
+    let type: String?
+    let sequenceId: Int
+    let publicId: String
+    let timestamp: Date
+    let sessionId: String
+    let topic: String?
+    let payload: StrategyVisibilityRead
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case sequenceId = "sequence_id"
+        case publicId = "public_id"
+        case timestamp
+        case sessionId = "session_id"
+        case topic
+        case payload
+    }
+}
+
 struct SubscriptionsStats: Codable, Sendable {
     let perTopic: [String: Int]
     let perClient: [String: [String]]
@@ -9530,6 +9585,34 @@ struct RevokeScopeGrantCommand: Codable, Sendable {
 
 struct RevokeScopeGrantBody: Codable, Sendable {
     let reason: String?
+}
+
+struct UpdateStrategyVisibilityCommand: Codable, Sendable {
+    let type: String?
+    let sequenceId: Int
+    let publicId: String
+    let timestamp: Date
+    let sessionId: String
+    let topic: String?
+    let payload: StrategyVisibilityBody
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case sequenceId = "sequence_id"
+        case publicId = "public_id"
+        case timestamp
+        case sessionId = "session_id"
+        case topic
+        case payload
+    }
+}
+
+struct StrategyVisibilityBody: Codable, Sendable {
+    let showBuiltin: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case showBuiltin = "show_builtin"
+    }
 }
 
 struct TrailingStopCreateCommand: Codable, Sendable {
