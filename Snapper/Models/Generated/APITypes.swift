@@ -287,6 +287,16 @@ enum FuturesKeeperLiveOpenBodySide: String, Codable, Sendable {
     case sell
 }
 
+enum FuturesKeeperLiveOpenTermsInstrument: String, Codable, Sendable {
+    case btcUsdPerp = "BTC-USD-PERP"
+    case ethUsdPerp = "ETH-USD-PERP"
+}
+
+enum FuturesKeeperLiveOpenTermsSide: String, Codable, Sendable {
+    case buy
+    case sell
+}
+
 enum FuturesKeeperOwnerStateResponseSwitch: String, Codable, Sendable {
     case off
     case dryRun = "dry_run"
@@ -3389,6 +3399,18 @@ struct FuturesKeeperBindingView: Codable, Sendable {
     }
 }
 
+struct FuturesKeeperConfirmation: Codable, Sendable {
+    let idempotencyKey: String
+    let confirmationProof: String
+    let expiresAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case idempotencyKey = "idempotency_key"
+        case confirmationProof = "confirmation_proof"
+        case expiresAt = "expires_at"
+    }
+}
+
 struct FuturesKeeperContractPreview: Codable, Sendable {
     let instrument: String
     let configured: Bool
@@ -3429,21 +3451,27 @@ struct FuturesKeeperContractPreview: Codable, Sendable {
 
 struct FuturesKeeperLiveCloseBody: Codable, Sendable {
     let walletPublicId: String
-    let credentialPublicId: String
-    let credentialTimestamp: String
-    let identityProofPublicId: String
     let parentOpenPublicId: String
     let idempotencyKey: String
+    let confirmationProof: String
     let confirmedClose: Bool
 
     enum CodingKeys: String, CodingKey {
         case walletPublicId = "wallet_public_id"
-        case credentialPublicId = "credential_public_id"
-        case credentialTimestamp = "credential_timestamp"
-        case identityProofPublicId = "identity_proof_public_id"
         case parentOpenPublicId = "parent_open_public_id"
         case idempotencyKey = "idempotency_key"
+        case confirmationProof = "confirmation_proof"
         case confirmedClose = "confirmed_close"
+    }
+}
+
+struct FuturesKeeperLiveCloseTerms: Codable, Sendable {
+    let walletPublicId: String
+    let parentOpenPublicId: String
+
+    enum CodingKeys: String, CodingKey {
+        case walletPublicId = "wallet_public_id"
+        case parentOpenPublicId = "parent_open_public_id"
     }
 }
 
@@ -3457,8 +3485,9 @@ struct FuturesKeeperLiveOpenBody: Codable, Sendable {
     let size: String
     let referencePrice: String
     let referencePriceAt: String
-    let idempotencyKey: String
     let validForSeconds: Int?
+    let idempotencyKey: String
+    let confirmationProof: String
     let confirmedRealMoney: Bool
 
     enum CodingKeys: String, CodingKey {
@@ -3471,9 +3500,36 @@ struct FuturesKeeperLiveOpenBody: Codable, Sendable {
         case size
         case referencePrice = "reference_price"
         case referencePriceAt = "reference_price_at"
-        case idempotencyKey = "idempotency_key"
         case validForSeconds = "valid_for_seconds"
+        case idempotencyKey = "idempotency_key"
+        case confirmationProof = "confirmation_proof"
         case confirmedRealMoney = "confirmed_real_money"
+    }
+}
+
+struct FuturesKeeperLiveOpenTerms: Codable, Sendable {
+    let walletPublicId: String
+    let credentialPublicId: String
+    let credentialTimestamp: String
+    let identityProofPublicId: String
+    let instrument: String
+    let side: String
+    let size: String
+    let referencePrice: String
+    let referencePriceAt: String
+    let validForSeconds: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case walletPublicId = "wallet_public_id"
+        case credentialPublicId = "credential_public_id"
+        case credentialTimestamp = "credential_timestamp"
+        case identityProofPublicId = "identity_proof_public_id"
+        case instrument
+        case side
+        case size
+        case referencePrice = "reference_price"
+        case referencePriceAt = "reference_price_at"
+        case validForSeconds = "valid_for_seconds"
     }
 }
 
@@ -3527,6 +3583,7 @@ struct FuturesKeeperRequestView: Codable, Sendable {
     let roundNumber: Int?
     let status: String
     let refusalCode: String?
+    let closeBlocked: Bool?
     let createdAt: Date
     let expiresAt: Date?
     let claimedAt: Date?
@@ -3553,6 +3610,7 @@ struct FuturesKeeperRequestView: Codable, Sendable {
         case roundNumber = "round_number"
         case status
         case refusalCode = "refusal_code"
+        case closeBlocked = "close_blocked"
         case createdAt = "created_at"
         case expiresAt = "expires_at"
         case claimedAt = "claimed_at"
