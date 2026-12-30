@@ -225,7 +225,11 @@ struct AccountCard: View {
                                 Text(verbatim: Self.sideLabel(entry.side, appState: appState))
                                 number(entry.size)
                                 number(entry.entryPrice)
-                                markPriceValue(entry.markPrice, source: entry.markSource)
+                                markPriceValue(
+                                    entry.markPrice,
+                                    source: entry.markSource,
+                                    asOf: entry.markAsOf
+                                )
                                 pnl(entry.unrealizedPnl)
                                 pnl(entry.unrealizedFunding)
                             }
@@ -289,12 +293,12 @@ struct AccountCard: View {
     }
 
     @ViewBuilder
-    private func markPriceValue(_ value: Double?, source: String?) -> some View {
+    private func markPriceValue(_ value: Double?, source: String?, asOf: Date?) -> some View {
         if let value {
             HStack(spacing: 4) {
                 number(value)
                 if source == "futures_ticker" {
-                    Text(LocalizedStringKey("market.data.navTitle"))
+                    Text(verbatim: tickerMarkBadge(asOf: asOf))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -304,6 +308,15 @@ struct AccountCard: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private func tickerMarkBadge(asOf: Date?) -> String {
+        let sourceLabel = LocaleStrings.localized(
+            "market.data.navTitle",
+            in: appState.locale.catalogLanguage
+        )
+        guard let asOf else { return sourceLabel }
+        return "\(sourceLabel) · \(Self.formatTimestamp(asOf, locale: appState.locale))"
     }
 
     /// A balance amount: the venue's exact decimal when supplied, else

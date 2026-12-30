@@ -572,6 +572,7 @@ struct AccountPositionEntry: Codable, Sendable {
     let entryPrice: Double
     let markPrice: Double?
     let markSource: String?
+    let markAsOf: Date?
     let unrealizedPnl: Double
     let unrealizedFunding: Double?
     let timestamp: Date
@@ -583,6 +584,7 @@ struct AccountPositionEntry: Codable, Sendable {
         case entryPrice = "entry_price"
         case markPrice = "mark_price"
         case markSource = "mark_source"
+        case markAsOf = "mark_as_of"
         case unrealizedPnl = "unrealized_pnl"
         case unrealizedFunding = "unrealized_funding"
         case timestamp
