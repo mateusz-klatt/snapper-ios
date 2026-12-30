@@ -225,7 +225,7 @@ struct AccountCard: View {
                                 Text(verbatim: Self.sideLabel(entry.side, appState: appState))
                                 number(entry.size)
                                 number(entry.entryPrice)
-                                markPriceValue(entry.markPrice)
+                                markPriceValue(entry.markPrice, source: entry.markSource)
                                 pnl(entry.unrealizedPnl)
                                 pnl(entry.unrealizedFunding)
                             }
@@ -289,9 +289,16 @@ struct AccountCard: View {
     }
 
     @ViewBuilder
-    private func markPriceValue(_ value: Double?) -> some View {
+    private func markPriceValue(_ value: Double?, source: String?) -> some View {
         if let value {
-            number(value)
+            HStack(spacing: 4) {
+                number(value)
+                if source == "futures_ticker" {
+                    Text(LocalizedStringKey("market.data.navTitle"))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
         } else {
             Text(verbatim: markUnavailableLabel)
                 .font(.caption)
