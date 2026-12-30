@@ -201,7 +201,7 @@ final class APIClientSurfaceTests: XCTestCase {
             "/api/auth/me",
             "/api/auth/desks/desk%2Fprimary/members/viewer%2Bdesk%40example.com"
         ])
-        let accountsRequest = try XCTUnwrap(snapshots.first { $0.url?.path == "/api/portfolio/accounts" })
+        let accountsRequest = try XCTUnwrap(snapshots.first { $0.path == "/api/portfolio/accounts" })
         XCTAssertEqual(accountsRequest.query, "include_optional_position_marks=true")
         let pnlSeriesQuery = try XCTUnwrap(snapshots[33].query)
         let pnlSeriesItems = URLComponents(string: "/?\(pnlSeriesQuery)")?.queryItems ?? []
