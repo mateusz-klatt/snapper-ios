@@ -304,6 +304,34 @@ enum ExecutionDataStatus: String, Codable, Sendable {
     case partial
 }
 
+enum FuturesKeeperRoundMode: String, Codable, Sendable {
+    case live
+    case dryRun = "dry_run"
+}
+
+enum FuturesKeeperRoundInitiator: String, Codable, Sendable {
+    case strategy
+    case operatorRole = "operator"
+}
+
+enum FuturesKeeperRoundSide: String, Codable, Sendable {
+    case buy
+    case sell
+}
+
+enum FuturesKeeperRoundFeeSource: String, Codable, Sendable {
+    case recorded
+    case estimated
+    case none
+}
+
+enum FuturesKeeperRoundOutcome: String, Codable, Sendable {
+    case inProgress = "in_progress"
+    case closed
+    case unknown
+    case notOpened = "not_opened"
+}
+
 enum HaltOpenPositionSide: String, Codable, Sendable {
     case long
     case short
@@ -3489,6 +3517,92 @@ struct FrontMonthResponse: Codable, Sendable {
         case sessionId = "session_id"
         case topic
         case payload
+    }
+}
+
+struct FuturesKeeperRound: Codable, Sendable {
+    let source: String?
+    let cancelable: Bool?
+    let exchange: String?
+    let roundPublicId: String
+    let walletPublicId: String
+    let mode: String
+    let instrument: String
+    let tradingDay: String
+    let roundNumber: Int
+    let initiator: String
+    let side: String
+    let size: String
+    let openedSize: String
+    let closedSize: String
+    let heldSize: String
+    let entryPrice: String?
+    let exitPrice: String?
+    let feeUsd: String
+    let feeSource: String
+    let resultUsd: String?
+    let outcome: String
+    let openedAt: Date
+    let endsAt: Date
+    let lastOrderAt: Date
+    let finishedAt: Date?
+    let updatedAt: Date
+    let openingOrders: Int
+    let closingOrders: Int
+    let isOverdue: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case source
+        case cancelable
+        case exchange
+        case roundPublicId = "round_public_id"
+        case walletPublicId = "wallet_public_id"
+        case mode
+        case instrument
+        case tradingDay = "trading_day"
+        case roundNumber = "round_number"
+        case initiator
+        case side
+        case size
+        case openedSize = "opened_size"
+        case closedSize = "closed_size"
+        case heldSize = "held_size"
+        case entryPrice = "entry_price"
+        case exitPrice = "exit_price"
+        case feeUsd = "fee_usd"
+        case feeSource = "fee_source"
+        case resultUsd = "result_usd"
+        case outcome
+        case openedAt = "opened_at"
+        case endsAt = "ends_at"
+        case lastOrderAt = "last_order_at"
+        case finishedAt = "finished_at"
+        case updatedAt = "updated_at"
+        case openingOrders = "opening_orders"
+        case closingOrders = "closing_orders"
+        case isOverdue = "is_overdue"
+    }
+}
+
+struct FuturesKeeperRoundListResponse: Codable, Sendable {
+    let type: String?
+    let sequenceId: Int
+    let publicId: String
+    let timestamp: Date
+    let sessionId: String
+    let topic: String?
+    let payload: [FuturesKeeperRound]
+    let count: Int
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case sequenceId = "sequence_id"
+        case publicId = "public_id"
+        case timestamp
+        case sessionId = "session_id"
+        case topic
+        case payload
+        case count
     }
 }
 
