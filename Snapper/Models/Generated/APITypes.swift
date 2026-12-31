@@ -386,6 +386,12 @@ enum PositionDataMode: String, Codable, Sendable {
     case paper
 }
 
+enum PositionDataFinancing: String, Codable, Sendable {
+    case cash
+    case leverage
+    case unknown
+}
+
 enum ProcessDesiredStateDataAction: String, Codable, Sendable {
     case enable
     case disable
@@ -5775,6 +5781,7 @@ struct PositionData: Codable, Sendable {
     let positionCyclePublicId: String?
     let walletPublicId: String?
     let canProtect: Bool?
+    let financing: String?
     let isDust: Bool?
     let quantityDecimals: Int?
     let priceDecimals: Int?
@@ -5802,6 +5809,7 @@ struct PositionData: Codable, Sendable {
         case positionCyclePublicId = "position_cycle_public_id"
         case walletPublicId = "wallet_public_id"
         case canProtect = "can_protect"
+        case financing
         case isDust = "is_dust"
         case quantityDecimals = "quantity_decimals"
         case priceDecimals = "price_decimals"

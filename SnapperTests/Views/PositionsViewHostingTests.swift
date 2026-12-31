@@ -329,6 +329,7 @@ final class PositionsViewHostingTests: XCTestCase {
             positionCyclePublicId: "cycle-1",
             walletPublicId: walletPublicId,
             canProtect: nil,
+            financing: nil,
             isDust: nil,
             quantityDecimals: nil,
             priceDecimals: nil

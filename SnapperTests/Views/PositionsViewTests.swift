@@ -69,6 +69,7 @@ final class PositionsViewTests: XCTestCase {
             positionCyclePublicId: positionCyclePublicId,
             walletPublicId: walletPublicId,
             canProtect: nil,
+            financing: nil,
             isDust: nil,
             quantityDecimals: nil,
             priceDecimals: priceDecimals
@@ -557,6 +558,7 @@ final class PositionsViewTests: XCTestCase {
             positionCyclePublicId: nil,
             walletPublicId: "",
             canProtect: nil,
+            financing: nil,
             isDust: nil,
             quantityDecimals: nil,
             priceDecimals: nil

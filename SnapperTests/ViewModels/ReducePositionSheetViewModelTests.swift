@@ -32,6 +32,7 @@ final class ReducePositionSheetViewModelTests: XCTestCase {
             positionCyclePublicId: "cycle-1",
             walletPublicId: "wallet-1",
             canProtect: nil,
+            financing: nil,
             isDust: nil,
             quantityDecimals: nil,
             priceDecimals: nil

@@ -67,6 +67,7 @@ final class ProtocolAndBridgeTests: XCTestCase {
             positionCyclePublicId: nil,
             walletPublicId: nil,
             canProtect: nil,
+            financing: nil,
             isDust: nil,
             quantityDecimals: nil,
             priceDecimals: nil
