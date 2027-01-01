@@ -166,6 +166,43 @@ struct UserRole: RawRepresentable, Hashable, Codable, CaseIterable, Sendable {
     }
 }
 
+enum AiAgentUsageAgentStatusRole: String, Codable, Sendable {
+    case review
+    case research
+}
+
+enum AiAgentUsageAgentStatusStatus: String, Codable, Sendable {
+    case known
+    case unknown
+}
+
+enum AiAgentUsageAnswerResponseStatus: String, Codable, Sendable {
+    case known
+    case unknown
+}
+
+enum AiAgentUsageOverviewStatus: String, Codable, Sendable {
+    case known
+    case unknown
+}
+
+enum AiAgentUsagePoolStatusHint: String, Codable, Sendable {
+    case roomForStrongerModel = "room_for_stronger_model"
+    case fits
+    case chooseLighterModel = "choose_lighter_model"
+    case unknown
+}
+
+enum AiAgentUsageReadingRole: String, Codable, Sendable {
+    case review
+    case research
+}
+
+enum AiAgentUsageWindowStatusStatus: String, Codable, Sendable {
+    case known
+    case unknown
+}
+
 enum AndroidPushConfigInfoAvailability: String, Codable, Sendable {
     case configured
     case unavailable
@@ -334,6 +371,34 @@ enum FuturesKeeperRequestViewStatus: String, Codable, Sendable {
     case refused
 }
 
+enum FuturesKeeperRoundMode: String, Codable, Sendable {
+    case live
+    case dryRun = "dry_run"
+}
+
+enum FuturesKeeperRoundInitiator: String, Codable, Sendable {
+    case strategy
+    case operatorRole = "operator"
+}
+
+enum FuturesKeeperRoundSide: String, Codable, Sendable {
+    case buy
+    case sell
+}
+
+enum FuturesKeeperRoundFeeSource: String, Codable, Sendable {
+    case recorded
+    case estimated
+    case none
+}
+
+enum FuturesKeeperRoundOutcome: String, Codable, Sendable {
+    case inProgress = "in_progress"
+    case closed
+    case unknown
+    case notOpened = "not_opened"
+}
+
 enum HaltOpenPositionSide: String, Codable, Sendable {
     case long
     case short
@@ -414,6 +479,12 @@ enum PositionDataExchange: String, Codable, Sendable {
 enum PositionDataMode: String, Codable, Sendable {
     case live
     case paper
+}
+
+enum PositionDataFinancing: String, Codable, Sendable {
+    case cash
+    case leverage
+    case unknown
 }
 
 enum ProcessDesiredStateDataAction: String, Codable, Sendable {
@@ -703,6 +774,141 @@ struct AdminAiReviewItem: Codable, Sendable {
 struct AdminAiReviewListResponse: Codable, Sendable {
     let items: [AdminAiReviewItem]
     let count: Int
+}
+
+struct AiAgentUsageAgentStatus: Codable, Sendable {
+    let role: String
+    let agentPublicId: String
+    let status: String
+    let model: String?
+    let effort: String?
+    let observedAt: Date?
+    let waitingSignals: Int?
+    let lastAnsweredAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case role
+        case agentPublicId = "agent_public_id"
+        case status
+        case model
+        case effort
+        case observedAt = "observed_at"
+        case waitingSignals = "waiting_signals"
+        case lastAnsweredAt = "last_answered_at"
+    }
+}
+
+struct AiAgentUsageAnswerResponse: Codable, Sendable {
+    let status: String
+    let reading: AiAgentUsageReading?
+}
+
+struct AiAgentUsageOverview: Codable, Sendable {
+    let generatedAt: Date
+    let status: String
+    let pools: [AiAgentUsagePoolStatus]
+
+    enum CodingKeys: String, CodingKey {
+        case generatedAt = "generated_at"
+        case status
+        case pools
+    }
+}
+
+struct AiAgentUsagePoolStatus: Codable, Sendable {
+    let provider: String
+    let limitId: String
+    let poolId: String?
+    let agents: [AiAgentUsageAgentStatus]
+    let windows: [AiAgentUsageWindowStatus]
+    let hint: String
+    let costPercentPerAnswer: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case provider
+        case limitId = "limit_id"
+        case poolId = "pool_id"
+        case agents
+        case windows
+        case hint
+        case costPercentPerAnswer = "cost_percent_per_answer"
+    }
+}
+
+struct AiAgentUsageReading: Codable, Sendable {
+    let reportPublicId: String
+    let observedAt: Date
+    let provider: String
+    let limitId: String
+    let poolId: String?
+    let model: String?
+    let effort: String?
+    let durationSeconds: Double?
+    let waitingSignals: Int?
+    let answerPublicId: String?
+    let windows: [AiAgentUsageWindowReading]?
+    let role: String
+    let agentPublicId: String
+    let answeredAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case reportPublicId = "report_public_id"
+        case observedAt = "observed_at"
+        case provider
+        case limitId = "limit_id"
+        case poolId = "pool_id"
+        case model
+        case effort
+        case durationSeconds = "duration_seconds"
+        case waitingSignals = "waiting_signals"
+        case answerPublicId = "answer_public_id"
+        case windows
+        case role
+        case agentPublicId = "agent_public_id"
+        case answeredAt = "answered_at"
+    }
+}
+
+struct AiAgentUsageReportReceipt: Codable, Sendable {
+    let reportPublicId: String
+    let recorded: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case reportPublicId = "report_public_id"
+        case recorded
+    }
+}
+
+struct AiAgentUsageWindowReading: Codable, Sendable {
+    let durationMinutes: Int
+    let usedPercent: Double
+    let resetsAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case durationMinutes = "duration_minutes"
+        case usedPercent = "used_percent"
+        case resetsAt = "resets_at"
+    }
+}
+
+struct AiAgentUsageWindowStatus: Codable, Sendable {
+    let durationMinutes: Int
+    let status: String
+    let usedPercent: Double?
+    let freePercent: Double?
+    let resetsAt: Date?
+    let observedAt: Date?
+    let forecastUsedPercent: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case durationMinutes = "duration_minutes"
+        case status
+        case usedPercent = "used_percent"
+        case freePercent = "free_percent"
+        case resetsAt = "resets_at"
+        case observedAt = "observed_at"
+        case forecastUsedPercent = "forecast_used_percent"
+    }
 }
 
 struct AiResearchRoundItem: Codable, Sendable {
@@ -3537,6 +3743,7 @@ struct FuturesKeeperOwnerStateResponse: Codable, Sendable {
     let webEnabled: Bool
     let `switch`: String
     let liveObstacle: String?
+    let liveObstacleCode: String?
     let binding: FuturesKeeperBindingView?
     let bindingError: String?
     let walletResultUsd: String?
@@ -3549,6 +3756,7 @@ struct FuturesKeeperOwnerStateResponse: Codable, Sendable {
         case webEnabled = "web_enabled"
         case `switch`
         case liveObstacle = "live_obstacle"
+        case liveObstacleCode = "live_obstacle_code"
         case binding
         case bindingError = "binding_error"
         case walletResultUsd = "wallet_result_usd"
@@ -3616,6 +3824,92 @@ struct FuturesKeeperRequestView: Codable, Sendable {
         case claimedAt = "claimed_at"
         case openedAt = "opened_at"
         case resolvedAt = "resolved_at"
+    }
+}
+
+struct FuturesKeeperRound: Codable, Sendable {
+    let source: String?
+    let cancelable: Bool?
+    let exchange: String?
+    let roundPublicId: String
+    let walletPublicId: String
+    let mode: String
+    let instrument: String
+    let tradingDay: String
+    let roundNumber: Int
+    let initiator: String
+    let side: String
+    let size: String
+    let openedSize: String
+    let closedSize: String
+    let heldSize: String
+    let entryPrice: String?
+    let exitPrice: String?
+    let feeUsd: String
+    let feeSource: String
+    let resultUsd: String?
+    let outcome: String
+    let openedAt: Date
+    let endsAt: Date
+    let lastOrderAt: Date
+    let finishedAt: Date?
+    let updatedAt: Date
+    let openingOrders: Int
+    let closingOrders: Int
+    let isOverdue: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case source
+        case cancelable
+        case exchange
+        case roundPublicId = "round_public_id"
+        case walletPublicId = "wallet_public_id"
+        case mode
+        case instrument
+        case tradingDay = "trading_day"
+        case roundNumber = "round_number"
+        case initiator
+        case side
+        case size
+        case openedSize = "opened_size"
+        case closedSize = "closed_size"
+        case heldSize = "held_size"
+        case entryPrice = "entry_price"
+        case exitPrice = "exit_price"
+        case feeUsd = "fee_usd"
+        case feeSource = "fee_source"
+        case resultUsd = "result_usd"
+        case outcome
+        case openedAt = "opened_at"
+        case endsAt = "ends_at"
+        case lastOrderAt = "last_order_at"
+        case finishedAt = "finished_at"
+        case updatedAt = "updated_at"
+        case openingOrders = "opening_orders"
+        case closingOrders = "closing_orders"
+        case isOverdue = "is_overdue"
+    }
+}
+
+struct FuturesKeeperRoundListResponse: Codable, Sendable {
+    let type: String?
+    let sequenceId: Int
+    let publicId: String
+    let timestamp: Date
+    let sessionId: String
+    let topic: String?
+    let payload: [FuturesKeeperRound]
+    let count: Int
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case sequenceId = "sequence_id"
+        case publicId = "public_id"
+        case timestamp
+        case sessionId = "session_id"
+        case topic
+        case payload
+        case count
     }
 }
 
@@ -5908,6 +6202,7 @@ struct PositionData: Codable, Sendable {
     let positionCyclePublicId: String?
     let walletPublicId: String?
     let canProtect: Bool?
+    let financing: String?
     let isDust: Bool?
     let quantityDecimals: Int?
     let priceDecimals: Int?
@@ -5935,6 +6230,7 @@ struct PositionData: Codable, Sendable {
         case positionCyclePublicId = "position_cycle_public_id"
         case walletPublicId = "wallet_public_id"
         case canProtect = "can_protect"
+        case financing
         case isDust = "is_dust"
         case quantityDecimals = "quantity_decimals"
         case priceDecimals = "price_decimals"
@@ -8709,6 +9005,34 @@ struct RemoveSettingRequest: Codable, Sendable {
 }
 
 struct RemoveSettingBody: Codable, Sendable {
+}
+
+struct AiAgentUsageReport: Codable, Sendable {
+    let reportPublicId: String
+    let observedAt: Date
+    let provider: String
+    let limitId: String
+    let poolId: String?
+    let model: String?
+    let effort: String?
+    let durationSeconds: Double?
+    let waitingSignals: Int?
+    let answerPublicId: String?
+    let windows: [AiAgentUsageWindowReading]?
+
+    enum CodingKeys: String, CodingKey {
+        case reportPublicId = "report_public_id"
+        case observedAt = "observed_at"
+        case provider
+        case limitId = "limit_id"
+        case poolId = "pool_id"
+        case model
+        case effort
+        case durationSeconds = "duration_seconds"
+        case waitingSignals = "waiting_signals"
+        case answerPublicId = "answer_public_id"
+        case windows
+    }
 }
 
 struct DelegateCreateRequest: Codable, Sendable {

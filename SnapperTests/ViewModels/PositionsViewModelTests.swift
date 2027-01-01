@@ -69,6 +69,7 @@ final class PositionsViewModelTests: XCTestCase {
             positionCyclePublicId: positionCyclePublicId,
             walletPublicId: walletPublicId,
             canProtect: nil,
+            financing: nil,
             isDust: nil,
             quantityDecimals: nil,
             priceDecimals: nil
