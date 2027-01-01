@@ -325,6 +325,14 @@ enum FuturesKeeperRoundFeeSource: String, Codable, Sendable {
     case none
 }
 
+enum FuturesKeeperRoundFundingStatus: String, Codable, Sendable {
+    case complete
+    case partial
+    case unassigned
+    case unknown
+    case none
+}
+
 enum FuturesKeeperRoundOutcome: String, Codable, Sendable {
     case inProgress = "in_progress"
     case closed
@@ -3541,6 +3549,9 @@ struct FuturesKeeperRound: Codable, Sendable {
     let feeUsd: String
     let feeSource: String
     let resultUsd: String?
+    let fundingUsd: String?
+    let fundingStatus: String
+    let resultWithFundingUsd: String?
     let outcome: String
     let openedAt: Date
     let endsAt: Date
@@ -3572,6 +3583,9 @@ struct FuturesKeeperRound: Codable, Sendable {
         case feeUsd = "fee_usd"
         case feeSource = "fee_source"
         case resultUsd = "result_usd"
+        case fundingUsd = "funding_usd"
+        case fundingStatus = "funding_status"
+        case resultWithFundingUsd = "result_with_funding_usd"
         case outcome
         case openedAt = "opened_at"
         case endsAt = "ends_at"
