@@ -3638,6 +3638,10 @@ struct FuturesKeeperContractPreview: Codable, Sendable {
     let maxHoldMinutes: Int
     let maxValidSeconds: Int
     let planValueUsd: String?
+    let planMaxSize: String?
+    let storedReferencePrice: String?
+    let storedReferencePriceAt: Date?
+    let referencePriceMaxDeviationPct: String?
     let equityFloorUsd: String?
     let lossLimitUsd: String?
     let lossLimitReached: Bool?
@@ -3656,6 +3660,10 @@ struct FuturesKeeperContractPreview: Codable, Sendable {
         case maxHoldMinutes = "max_hold_minutes"
         case maxValidSeconds = "max_valid_seconds"
         case planValueUsd = "plan_value_usd"
+        case planMaxSize = "plan_max_size"
+        case storedReferencePrice = "stored_reference_price"
+        case storedReferencePriceAt = "stored_reference_price_at"
+        case referencePriceMaxDeviationPct = "reference_price_max_deviation_pct"
         case equityFloorUsd = "equity_floor_usd"
         case lossLimitUsd = "loss_limit_usd"
         case lossLimitReached = "loss_limit_reached"
@@ -3793,6 +3801,7 @@ struct FuturesKeeperRequestView: Codable, Sendable {
     let action: String
     let side: String?
     let size: String?
+    let filledSize: String?
     let referencePrice: String?
     let referencePriceAt: Date?
     let tradingDay: String?
@@ -3820,6 +3829,7 @@ struct FuturesKeeperRequestView: Codable, Sendable {
         case action
         case side
         case size
+        case filledSize = "filled_size"
         case referencePrice = "reference_price"
         case referencePriceAt = "reference_price_at"
         case tradingDay = "trading_day"
