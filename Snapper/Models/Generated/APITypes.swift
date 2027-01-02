@@ -304,6 +304,73 @@ enum ExecutionDataStatus: String, Codable, Sendable {
     case partial
 }
 
+enum FuturesKeeperBindingViewEnvironment: String, Codable, Sendable {
+    case production
+    case demo
+}
+
+enum FuturesKeeperContractPreviewInstrument: String, Codable, Sendable {
+    case btcUsdPerp = "BTC-USD-PERP"
+    case ethUsdPerp = "ETH-USD-PERP"
+}
+
+enum FuturesKeeperLiveOpenBodyInstrument: String, Codable, Sendable {
+    case btcUsdPerp = "BTC-USD-PERP"
+    case ethUsdPerp = "ETH-USD-PERP"
+}
+
+enum FuturesKeeperLiveOpenBodySide: String, Codable, Sendable {
+    case buy
+    case sell
+}
+
+enum FuturesKeeperLiveOpenTermsInstrument: String, Codable, Sendable {
+    case btcUsdPerp = "BTC-USD-PERP"
+    case ethUsdPerp = "ETH-USD-PERP"
+}
+
+enum FuturesKeeperLiveOpenTermsSide: String, Codable, Sendable {
+    case buy
+    case sell
+}
+
+enum FuturesKeeperOwnerStateResponseSwitch: String, Codable, Sendable {
+    case off
+    case dryRun = "dry_run"
+    case on
+}
+
+enum FuturesKeeperRequestViewEnvironment: String, Codable, Sendable {
+    case production
+    case demo
+}
+
+enum FuturesKeeperRequestViewMode: String, Codable, Sendable {
+    case live
+    case dryRun = "dry_run"
+}
+
+enum FuturesKeeperRequestViewInstrument: String, Codable, Sendable {
+    case btcUsdPerp = "BTC-USD-PERP"
+    case ethUsdPerp = "ETH-USD-PERP"
+}
+
+enum FuturesKeeperRequestViewAction: String, Codable, Sendable {
+    case openStatus = "open"
+    case close
+}
+
+enum FuturesKeeperRequestViewStatus: String, Codable, Sendable {
+    case queued
+    case claimed
+    case venueUnknown = "venue_unknown"
+    case openStatus = "open"
+    case closing
+    case closed
+    case expired
+    case refused
+}
+
 enum FuturesKeeperRoundMode: String, Codable, Sendable {
     case live
     case dryRun = "dry_run"
@@ -3525,6 +3592,246 @@ struct FrontMonthResponse: Codable, Sendable {
         case sessionId = "session_id"
         case topic
         case payload
+    }
+}
+
+struct FuturesKeeperBindingView: Codable, Sendable {
+    let walletPublicId: String
+    let nativeAccountId: String
+    let environment: String
+    let credentialPublicId: String
+    let credentialTimestamp: Date
+    let identityProofPublicId: String
+
+    enum CodingKeys: String, CodingKey {
+        case walletPublicId = "wallet_public_id"
+        case nativeAccountId = "native_account_id"
+        case environment
+        case credentialPublicId = "credential_public_id"
+        case credentialTimestamp = "credential_timestamp"
+        case identityProofPublicId = "identity_proof_public_id"
+    }
+}
+
+struct FuturesKeeperConfirmation: Codable, Sendable {
+    let idempotencyKey: String
+    let confirmationProof: String
+    let expiresAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case idempotencyKey = "idempotency_key"
+        case confirmationProof = "confirmation_proof"
+        case expiresAt = "expires_at"
+    }
+}
+
+struct FuturesKeeperContractPreview: Codable, Sendable {
+    let instrument: String
+    let configured: Bool
+    let strategyWindowActive: Bool
+    let nextStrategyReservationAt: Date?
+    let hasOpenRound: Bool
+    let allowableDirections: [String]
+    let stepSize: String
+    let maxSize: String
+    let maxNotionalUsd: String
+    let maxHoldMinutes: Int
+    let maxValidSeconds: Int
+    let planValueUsd: String?
+    let equityFloorUsd: String?
+    let lossLimitUsd: String?
+    let lossLimitReached: Bool?
+    let targetError: String?
+
+    enum CodingKeys: String, CodingKey {
+        case instrument
+        case configured
+        case strategyWindowActive = "strategy_window_active"
+        case nextStrategyReservationAt = "next_strategy_reservation_at"
+        case hasOpenRound = "has_open_round"
+        case allowableDirections = "allowable_directions"
+        case stepSize = "step_size"
+        case maxSize = "max_size"
+        case maxNotionalUsd = "max_notional_usd"
+        case maxHoldMinutes = "max_hold_minutes"
+        case maxValidSeconds = "max_valid_seconds"
+        case planValueUsd = "plan_value_usd"
+        case equityFloorUsd = "equity_floor_usd"
+        case lossLimitUsd = "loss_limit_usd"
+        case lossLimitReached = "loss_limit_reached"
+        case targetError = "target_error"
+    }
+}
+
+struct FuturesKeeperLiveCloseBody: Codable, Sendable {
+    let walletPublicId: String
+    let parentOpenPublicId: String
+    let idempotencyKey: String
+    let confirmationProof: String
+    let confirmedClose: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case walletPublicId = "wallet_public_id"
+        case parentOpenPublicId = "parent_open_public_id"
+        case idempotencyKey = "idempotency_key"
+        case confirmationProof = "confirmation_proof"
+        case confirmedClose = "confirmed_close"
+    }
+}
+
+struct FuturesKeeperLiveCloseTerms: Codable, Sendable {
+    let walletPublicId: String
+    let parentOpenPublicId: String
+
+    enum CodingKeys: String, CodingKey {
+        case walletPublicId = "wallet_public_id"
+        case parentOpenPublicId = "parent_open_public_id"
+    }
+}
+
+struct FuturesKeeperLiveOpenBody: Codable, Sendable {
+    let walletPublicId: String
+    let credentialPublicId: String
+    let credentialTimestamp: String
+    let identityProofPublicId: String
+    let instrument: String
+    let side: String
+    let size: String
+    let referencePrice: String
+    let referencePriceAt: String
+    let validForSeconds: Int?
+    let idempotencyKey: String
+    let confirmationProof: String
+    let confirmedRealMoney: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case walletPublicId = "wallet_public_id"
+        case credentialPublicId = "credential_public_id"
+        case credentialTimestamp = "credential_timestamp"
+        case identityProofPublicId = "identity_proof_public_id"
+        case instrument
+        case side
+        case size
+        case referencePrice = "reference_price"
+        case referencePriceAt = "reference_price_at"
+        case validForSeconds = "valid_for_seconds"
+        case idempotencyKey = "idempotency_key"
+        case confirmationProof = "confirmation_proof"
+        case confirmedRealMoney = "confirmed_real_money"
+    }
+}
+
+struct FuturesKeeperLiveOpenTerms: Codable, Sendable {
+    let walletPublicId: String
+    let credentialPublicId: String
+    let credentialTimestamp: String
+    let identityProofPublicId: String
+    let instrument: String
+    let side: String
+    let size: String
+    let referencePrice: String
+    let referencePriceAt: String
+    let validForSeconds: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case walletPublicId = "wallet_public_id"
+        case credentialPublicId = "credential_public_id"
+        case credentialTimestamp = "credential_timestamp"
+        case identityProofPublicId = "identity_proof_public_id"
+        case instrument
+        case side
+        case size
+        case referencePrice = "reference_price"
+        case referencePriceAt = "reference_price_at"
+        case validForSeconds = "valid_for_seconds"
+    }
+}
+
+struct FuturesKeeperOwnerStateResponse: Codable, Sendable {
+    let webEnabled: Bool
+    let `switch`: String
+    let liveObstacle: String?
+    let liveObstacleCode: String?
+    let binding: FuturesKeeperBindingView?
+    let bindingError: String?
+    let walletResultUsd: String?
+    let contracts: [FuturesKeeperContractPreview]
+    let activeRequests: [FuturesKeeperRequestView]
+    let latestRequest: FuturesKeeperRequestView?
+    let serverTime: Date
+
+    enum CodingKeys: String, CodingKey {
+        case webEnabled = "web_enabled"
+        case `switch`
+        case liveObstacle = "live_obstacle"
+        case liveObstacleCode = "live_obstacle_code"
+        case binding
+        case bindingError = "binding_error"
+        case walletResultUsd = "wallet_result_usd"
+        case contracts
+        case activeRequests = "active_requests"
+        case latestRequest = "latest_request"
+        case serverTime = "server_time"
+    }
+}
+
+struct FuturesKeeperRequestReceiptResponse: Codable, Sendable {
+    let request: FuturesKeeperRequestView
+}
+
+struct FuturesKeeperRequestView: Codable, Sendable {
+    let publicId: String
+    let parentOpenPublicId: String?
+    let walletPublicId: String
+    let nativeAccountId: String
+    let environment: String
+    let credentialPublicId: String
+    let credentialTimestamp: Date
+    let identityProofPublicId: String
+    let mode: String
+    let instrument: String
+    let action: String
+    let side: String?
+    let size: String?
+    let referencePrice: String?
+    let referencePriceAt: Date?
+    let tradingDay: String?
+    let roundNumber: Int?
+    let status: String
+    let refusalCode: String?
+    let closeBlocked: Bool?
+    let createdAt: Date
+    let expiresAt: Date?
+    let claimedAt: Date?
+    let openedAt: Date?
+    let resolvedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case publicId = "public_id"
+        case parentOpenPublicId = "parent_open_public_id"
+        case walletPublicId = "wallet_public_id"
+        case nativeAccountId = "native_account_id"
+        case environment
+        case credentialPublicId = "credential_public_id"
+        case credentialTimestamp = "credential_timestamp"
+        case identityProofPublicId = "identity_proof_public_id"
+        case mode
+        case instrument
+        case action
+        case side
+        case size
+        case referencePrice = "reference_price"
+        case referencePriceAt = "reference_price_at"
+        case tradingDay = "trading_day"
+        case roundNumber = "round_number"
+        case status
+        case refusalCode = "refusal_code"
+        case closeBlocked = "close_blocked"
+        case createdAt = "created_at"
+        case expiresAt = "expires_at"
+        case claimedAt = "claimed_at"
+        case openedAt = "opened_at"
+        case resolvedAt = "resolved_at"
     }
 }
 
